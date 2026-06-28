@@ -163,9 +163,30 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	go bridgeNewChannels(upstreamConn, channels, downstreamToUpstream, sessionLog, s.cfg.Forwarding, s.logger)
 	go bridgeNewChannels(clientConn, upstreamChannels, upstreamToDownstream, nil, s.cfg.Forwarding, s.logger)
 
-	_ = clientConn.Wait()
+	waitForEitherConnection(clientConn, upstreamConn)
 	_ = sessionLog.Close()
 	s.finalizeSession(ctx, state, time.Now().UTC())
+}
+
+type sshWaitCloser interface {
+	Close() error
+	Wait() error
+}
+
+func waitForEitherConnection(a sshWaitCloser, b sshWaitCloser) {
+	done := make(chan struct{}, 2)
+	go func() {
+		_ = a.Wait()
+		done <- struct{}{}
+	}()
+	go func() {
+		_ = b.Wait()
+		done <- struct{}{}
+	}()
+	<-done
+	_ = a.Close()
+	_ = b.Close()
+	<-done
 }
 
 type sessionState struct {
