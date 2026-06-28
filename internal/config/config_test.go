@@ -55,6 +55,19 @@ password = "secret"
 	}
 }
 
+func TestLoadShippedExamples(t *testing.T) {
+	for _, path := range []string{
+		"../../examples/charon.toml",
+		"../../examples/charon.analysis.toml",
+	} {
+		t.Run(path, func(t *testing.T) {
+			if _, err := Load(path); err != nil {
+				t.Fatalf("Load(%q) error = %v", path, err)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsMissingUpstreamAuth(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "charon.toml")
