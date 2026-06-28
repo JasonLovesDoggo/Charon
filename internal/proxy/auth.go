@@ -1,0 +1,152 @@
+package proxy
+
+import (
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+
+	"charon/internal/config"
+
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/ssh"
+)
+
+type Authenticator struct {
+	users         map[string]proxyUser
+	failedPubkeys map[string]struct{}
+	mu            sync.Mutex
+}
+
+type proxyUser struct {
+	username string
+	password string
+	hash     []byte
+	keys     map[string]ssh.PublicKey
+}
+
+func NewAuthenticator(users []config.UserConfig) (*Authenticator, error) {
+	auth := &Authenticator{
+		users:         make(map[string]proxyUser, len(users)),
+		failedPubkeys: make(map[string]struct{}),
+	}
+	for _, cfg := range users {
+		if _, exists := auth.users[cfg.Username]; exists {
+			return nil, fmt.Errorf("duplicate proxy user %q", cfg.Username)
+		}
+		user := proxyUser{
+			username: cfg.Username,
+			password: cfg.Password,
+			hash:     []byte(cfg.PasswordHash),
+			keys:     map[string]ssh.PublicKey{},
+		}
+		for _, raw := range cfg.AuthorizedKeys {
+			key, err := parseAuthorizedKey(raw)
+			if err != nil {
+				return nil, fmt.Errorf("user %q authorized key: %w", cfg.Username, err)
+			}
+			user.keys[string(key.Marshal())] = key
+		}
+		for _, path := range cfg.AuthorizedKeyFiles {
+			keys, err := loadAuthorizedKeyFile(path)
+			if err != nil {
+				return nil, fmt.Errorf("user %q authorized key file %q: %w", cfg.Username, path, err)
+			}
+			for _, key := range keys {
+				user.keys[string(key.Marshal())] = key
+			}
+		}
+		auth.users[cfg.Username] = user
+	}
+	return auth, nil
+}
+
+func (a *Authenticator) PublicKeyCallback(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+	user, ok := a.users[meta.User()]
+	if !ok {
+		return nil, errors.New("unknown user")
+	}
+	if _, ok := user.keys[string(key.Marshal())]; !ok {
+		return nil, errors.New("public key not authorized")
+	}
+	return &ssh.Permissions{Extensions: map[string]string{
+		"auth_method":            "publickey",
+		"username":               meta.User(),
+		"public_key_fingerprint": ssh.FingerprintSHA256(key),
+	}}, nil
+}
+
+func (a *Authenticator) PasswordCallback(meta ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+	user, ok := a.users[meta.User()]
+	if !ok {
+		return nil, errors.New("unknown user")
+	}
+	if len(user.keys) > 0 && a.hasFailedPubkey(meta) {
+		return nil, errors.New("password fallback denied after rejected public key")
+	}
+	if !user.passwordOK(pass) {
+		return nil, errors.New("password rejected")
+	}
+	return &ssh.Permissions{Extensions: map[string]string{
+		"auth_method": "password",
+		"username":    meta.User(),
+	}}, nil
+}
+
+func (a *Authenticator) AuthLogCallback(meta ssh.ConnMetadata, method string, err error) {
+	if method != "publickey" || err == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.failedPubkeys[a.attemptKey(meta)] = struct{}{}
+}
+
+func (a *Authenticator) hasFailedPubkey(meta ssh.ConnMetadata) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.failedPubkeys[a.attemptKey(meta)]
+	return ok
+}
+
+func (a *Authenticator) attemptKey(meta ssh.ConnMetadata) string {
+	remote := ""
+	if addr := meta.RemoteAddr(); addr != nil {
+		remote = addr.String()
+	}
+	return meta.User() + "|" + remote
+}
+
+func (u proxyUser) passwordOK(pass []byte) bool {
+	if u.password != "" && subtle.ConstantTimeCompare([]byte(u.password), pass) == 1 {
+		return true
+	}
+	return len(u.hash) > 0 && bcrypt.CompareHashAndPassword(u.hash, pass) == nil
+}
+
+func parseAuthorizedKey(raw string) (ssh.PublicKey, error) {
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(raw)))
+	if err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+func loadAuthorizedKeyFile(path string) ([]ssh.PublicKey, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var keys []ssh.PublicKey
+	for len(body) > 0 {
+		key, _, _, rest, err := ssh.ParseAuthorizedKey(body)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+		body = rest
+	}
+	return keys, nil
+}
