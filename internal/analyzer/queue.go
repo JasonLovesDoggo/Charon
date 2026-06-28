@@ -3,6 +3,7 @@ package analyzer
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"sync"
 	"time"
 )
@@ -109,9 +110,15 @@ func (q *Queue) worker(ctx context.Context) {
 			if err != nil {
 				event.Event = "analysis_failed"
 				event.PayloadJSON = jsonPayload(map[string]string{"error": err.Error()})
+				if req.SummaryPath != "" {
+					writeAtomic(req.SummaryPath+".error.json", []byte(event.PayloadJSON+"\n"))
+				}
 			} else {
 				event.Event = "analysis_completed"
 				event.PayloadJSON = jsonPayload(result)
+				if req.SummaryPath != "" {
+					writeAtomic(req.SummaryPath, []byte(event.PayloadJSON+"\n"))
+				}
 			}
 			q.log(ctx, event)
 		}
@@ -155,4 +162,12 @@ func jsonPayload(v any) string {
 		return "{}"
 	}
 	return string(body)
+}
+
+func writeAtomic(path string, body []byte) {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
 }
