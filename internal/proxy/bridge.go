@@ -18,8 +18,14 @@ type channelOpener interface {
 	OpenChannel(name string, data []byte) (ssh.Channel, <-chan *ssh.Request, error)
 }
 
-func bridgeGlobalRequests(dst requestSender, requests <-chan *ssh.Request, logger *slog.Logger) {
+func bridgeGlobalRequests(dst requestSender, requests <-chan *ssh.Request, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	for req := range requests {
+		if !globalRequestAllowed(req.Type, forwarding) {
+			if req.WantReply {
+				req.Reply(false, nil)
+			}
+			continue
+		}
 		ok, payload, err := dst.SendRequest(req.Type, req.WantReply, req.Payload)
 		if req.WantReply {
 			if err != nil {
@@ -164,6 +170,15 @@ func requestAllowed(requestType string, forwarding config.ForwardingConfig) bool
 		return forwarding.Agent
 	case "x11-req":
 		return forwarding.X11
+	default:
+		return true
+	}
+}
+
+func globalRequestAllowed(requestType string, forwarding config.ForwardingConfig) bool {
+	switch requestType {
+	case "tcpip-forward", "cancel-tcpip-forward":
+		return forwarding.TCP
 	default:
 		return true
 	}

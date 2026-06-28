@@ -47,6 +47,21 @@ func TestRequestAllowedHonorsAgentAndX11Config(t *testing.T) {
 	}
 }
 
+func TestGlobalRequestAllowedHonorsTCPConfig(t *testing.T) {
+	if globalRequestAllowed("tcpip-forward", config.ForwardingConfig{}) {
+		t.Fatal("tcpip-forward should be denied")
+	}
+	if globalRequestAllowed("cancel-tcpip-forward", config.ForwardingConfig{}) {
+		t.Fatal("cancel-tcpip-forward should be denied")
+	}
+	if !globalRequestAllowed("tcpip-forward", config.ForwardingConfig{TCP: true}) {
+		t.Fatal("tcpip-forward should be allowed")
+	}
+	if !globalRequestAllowed("keepalive@openssh.com", config.ForwardingConfig{}) {
+		t.Fatal("unrelated global request should pass")
+	}
+}
+
 func TestLogExecRequestWritesCommandLine(t *testing.T) {
 	var buf bytes.Buffer
 	payload := ssh.Marshal(struct {
