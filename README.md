@@ -70,6 +70,8 @@ The session index is SQLite with sqlc-generated query code. Cross-session correl
 
 The analyzer is optional and disabled by default. Static rules run first. If enabled, a bounded worker queue sends redacted summaries to an OpenAI-compatible API, logs backpressure, and writes `.llm.summary.json` sidecars.
 
+See [docs/operations.md](/Users/json/Projects/personal/Charon/docs/operations.md) for analyzer worker tuning, backpressure events, and requester-correlation behavior.
+
 ## Tests
 
 Tests avoid SSH mocks. Coverage includes:
