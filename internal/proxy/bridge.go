@@ -64,11 +64,11 @@ func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Reques
 	wg.Add(6)
 	go func() {
 		defer wg.Done()
-		forwardChannelRequests(upstream, clientRequests, forwarding, logger)
+		forwardChannelRequests(upstream, clientRequests, forwarding, stdinLog, logger)
 	}()
 	go func() {
 		defer wg.Done()
-		forwardChannelRequests(client, upstreamRequests, forwarding, logger)
+		forwardChannelRequests(client, upstreamRequests, forwarding, nil, logger)
 	}()
 	go func() {
 		defer wg.Done()
@@ -91,13 +91,16 @@ func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Reques
 	upstream.Close()
 }
 
-func forwardChannelRequests(dst ssh.Channel, requests <-chan *ssh.Request, forwarding config.ForwardingConfig, logger *slog.Logger) {
+func forwardChannelRequests(dst ssh.Channel, requests <-chan *ssh.Request, forwarding config.ForwardingConfig, requestLog io.Writer, logger *slog.Logger) {
 	for req := range requests {
 		if !requestAllowed(req.Type, forwarding) {
 			if req.WantReply {
 				req.Reply(false, nil)
 			}
 			continue
+		}
+		if requestLog != nil && req.Type == "exec" {
+			logExecRequest(requestLog, req.Payload)
 		}
 		ok, err := dst.SendRequest(req.Type, req.WantReply, req.Payload)
 		if req.WantReply {
@@ -111,6 +114,16 @@ func forwardChannelRequests(dst ssh.Channel, requests <-chan *ssh.Request, forwa
 			logger.Debug("channel request forwarding failed", "type", req.Type, "error", err)
 		}
 	}
+}
+
+func logExecRequest(w io.Writer, payload []byte) {
+	var exec struct {
+		Command string
+	}
+	if err := ssh.Unmarshal(payload, &exec); err != nil || exec.Command == "" {
+		return
+	}
+	_, _ = io.WriteString(w, exec.Command+"\n")
 }
 
 type closeWriter interface {
