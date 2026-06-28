@@ -17,6 +17,7 @@ type Querier interface {
 	InsertRequesterInvestigation(ctx context.Context, arg InsertRequesterInvestigationParams) error
 	ListAnalyzerEvents(ctx context.Context, limit int64) ([]AnalyzerEvent, error)
 	ListCorrelationCandidates(ctx context.Context, arg ListCorrelationCandidatesParams) ([]Session, error)
+	ListCorrelationSummaries(ctx context.Context, arg ListCorrelationSummariesParams) ([]ListCorrelationSummariesRow, error)
 	ListSessionCommands(ctx context.Context, sessionID string) ([]Command, error)
 	ListSessionsByPublicKeyFingerprint(ctx context.Context, arg ListSessionsByPublicKeyFingerprintParams) ([]Session, error)
 	ListSessionsByUsername(ctx context.Context, arg ListSessionsByUsernameParams) ([]Session, error)

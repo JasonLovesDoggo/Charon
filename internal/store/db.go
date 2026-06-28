@@ -48,6 +48,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listCorrelationCandidatesStmt, err = db.PrepareContext(ctx, listCorrelationCandidates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCorrelationCandidates: %w", err)
 	}
+	if q.listCorrelationSummariesStmt, err = db.PrepareContext(ctx, listCorrelationSummaries); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCorrelationSummaries: %w", err)
+	}
 	if q.listSessionCommandsStmt, err = db.PrepareContext(ctx, listSessionCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionCommands: %w", err)
 	}
@@ -103,6 +106,11 @@ func (q *Queries) Close() error {
 	if q.listCorrelationCandidatesStmt != nil {
 		if cerr := q.listCorrelationCandidatesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCorrelationCandidatesStmt: %w", cerr)
+		}
+	}
+	if q.listCorrelationSummariesStmt != nil {
+		if cerr := q.listCorrelationSummariesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCorrelationSummariesStmt: %w", cerr)
 		}
 	}
 	if q.listSessionCommandsStmt != nil {
@@ -172,6 +180,7 @@ type Queries struct {
 	insertRequesterInvestigationStmt       *sql.Stmt
 	listAnalyzerEventsStmt                 *sql.Stmt
 	listCorrelationCandidatesStmt          *sql.Stmt
+	listCorrelationSummariesStmt           *sql.Stmt
 	listSessionCommandsStmt                *sql.Stmt
 	listSessionsByPublicKeyFingerprintStmt *sql.Stmt
 	listSessionsByUsernameStmt             *sql.Stmt
@@ -190,6 +199,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertRequesterInvestigationStmt:       q.insertRequesterInvestigationStmt,
 		listAnalyzerEventsStmt:                 q.listAnalyzerEventsStmt,
 		listCorrelationCandidatesStmt:          q.listCorrelationCandidatesStmt,
+		listCorrelationSummariesStmt:           q.listCorrelationSummariesStmt,
 		listSessionCommandsStmt:                q.listSessionCommandsStmt,
 		listSessionsByPublicKeyFingerprintStmt: q.listSessionsByPublicKeyFingerprintStmt,
 		listSessionsByUsernameStmt:             q.listSessionsByUsernameStmt,

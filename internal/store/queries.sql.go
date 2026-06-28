@@ -304,6 +304,85 @@ func (q *Queries) ListCorrelationCandidates(ctx context.Context, arg ListCorrela
 	return items, nil
 }
 
+const listCorrelationSummaries = `-- name: ListCorrelationSummaries :many
+select
+  s.id as session_id,
+  s.username,
+  s.public_key_fingerprint,
+  s.started_at,
+  s.risk_level,
+  ss.summary_json,
+  ss.facts_json,
+  ss.created_at as summary_created_at
+from sessions s
+join session_summaries ss on ss.session_id = s.id
+where s.started_at >= ?1
+  and (
+    s.username = ?2
+    or (
+      ?3 != ''
+      and s.public_key_fingerprint = ?3
+    )
+  )
+order by s.started_at desc
+limit ?4
+`
+
+type ListCorrelationSummariesParams struct {
+	LookbackStart        string      `json:"lookback_start"`
+	Username             string      `json:"username"`
+	PublicKeyFingerprint interface{} `json:"public_key_fingerprint"`
+	RowLimit             int64       `json:"row_limit"`
+}
+
+type ListCorrelationSummariesRow struct {
+	SessionID            string         `json:"session_id"`
+	Username             string         `json:"username"`
+	PublicKeyFingerprint sql.NullString `json:"public_key_fingerprint"`
+	StartedAt            string         `json:"started_at"`
+	RiskLevel            sql.NullString `json:"risk_level"`
+	SummaryJson          string         `json:"summary_json"`
+	FactsJson            string         `json:"facts_json"`
+	SummaryCreatedAt     string         `json:"summary_created_at"`
+}
+
+func (q *Queries) ListCorrelationSummaries(ctx context.Context, arg ListCorrelationSummariesParams) ([]ListCorrelationSummariesRow, error) {
+	rows, err := q.query(ctx, q.listCorrelationSummariesStmt, listCorrelationSummaries,
+		arg.LookbackStart,
+		arg.Username,
+		arg.PublicKeyFingerprint,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCorrelationSummariesRow
+	for rows.Next() {
+		var i ListCorrelationSummariesRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.Username,
+			&i.PublicKeyFingerprint,
+			&i.StartedAt,
+			&i.RiskLevel,
+			&i.SummaryJson,
+			&i.FactsJson,
+			&i.SummaryCreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessionCommands = `-- name: ListSessionCommands :many
 select id, session_id, ordinal, command_redacted, command_hash, started_at, rule_risk_level, categories_json, attack_techniques_json, evidence_json from commands
 where session_id = ?
