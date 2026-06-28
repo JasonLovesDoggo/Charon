@@ -6,6 +6,7 @@ RUN apk add --no-cache openssh-server shadow \
   && mkdir -p /run/sshd
 
 COPY sshd_config /etc/ssh/sshd_config
+COPY entrypoint.sh /usr/local/bin/upstream-entrypoint.sh
 
 EXPOSE 22
-CMD ["/usr/sbin/sshd", "-D", "-e"]
+ENTRYPOINT ["/usr/local/bin/upstream-entrypoint.sh"]
