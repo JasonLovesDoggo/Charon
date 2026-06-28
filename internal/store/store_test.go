@@ -72,6 +72,52 @@ func TestCorrelationCandidatesUnionUsernameAndFingerprint(t *testing.T) {
 	}
 }
 
+func TestStorePersistsAnalyzerEvents(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, ctx)
+	defer st.Close()
+
+	err := st.InsertAnalyzerEvent(ctx, InsertAnalyzerEventParams{
+		SessionID: sql.NullString{String: "s1", Valid: true},
+		Event:     "analysis_backpressure",
+		QueueDepth: sql.NullInt64{
+			Int64: 32,
+			Valid: true,
+		},
+		QueueSize: sql.NullInt64{
+			Int64: 32,
+			Valid: true,
+		},
+		Workers: sql.NullInt64{
+			Int64: 1,
+			Valid: true,
+		},
+		PayloadJson: `{"recommendation":"increase_workers"}`,
+		CreatedAt:   "2026-06-28T17:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("InsertAnalyzerEvent() error = %v", err)
+	}
+
+	events, err := st.ListAnalyzerEvents(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListAnalyzerEvents() error = %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("len(events) = %d", len(events))
+	}
+	event := events[0]
+	if event.Event != "analysis_backpressure" {
+		t.Fatalf("Event = %q", event.Event)
+	}
+	if event.QueueDepth.Int64 != 32 || !event.QueueDepth.Valid {
+		t.Fatalf("QueueDepth = %#v", event.QueueDepth)
+	}
+	if event.PayloadJson != `{"recommendation":"increase_workers"}` {
+		t.Fatalf("PayloadJson = %q", event.PayloadJson)
+	}
+}
+
 func openTestStore(t *testing.T, ctx context.Context) *Store {
 	t.Helper()
 	st, err := Open(ctx, ":memory:")
