@@ -1,9 +1,12 @@
 package proxy
 
 import (
+	"bytes"
 	"testing"
 
 	"charon/internal/config"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestChannelAllowedDefaultsToSessionOnly(t *testing.T) {
@@ -41,5 +44,16 @@ func TestRequestAllowedHonorsAgentAndX11Config(t *testing.T) {
 	}
 	if !requestAllowed("x11-req", cfg) {
 		t.Fatal("x11 request should be allowed")
+	}
+}
+
+func TestLogExecRequestWritesCommandLine(t *testing.T) {
+	var buf bytes.Buffer
+	payload := ssh.Marshal(struct {
+		Command string
+	}{Command: "whoami"})
+	logExecRequest(&buf, payload)
+	if got := buf.String(); got != "whoami\n" {
+		t.Fatalf("logged command = %q", got)
 	}
 }
