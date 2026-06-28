@@ -21,6 +21,8 @@ type Querier interface {
 	ListSessionCommands(ctx context.Context, sessionID string) ([]Command, error)
 	ListSessionsByPublicKeyFingerprint(ctx context.Context, arg ListSessionsByPublicKeyFingerprintParams) ([]Session, error)
 	ListSessionsByUsername(ctx context.Context, arg ListSessionsByUsernameParams) ([]Session, error)
+	UpdateRequesterInvestigationSummary(ctx context.Context, arg UpdateRequesterInvestigationSummaryParams) error
+	UpdateSessionAnalysis(ctx context.Context, arg UpdateSessionAnalysisParams) error
 	UpsertSessionSummary(ctx context.Context, arg UpsertSessionSummaryParams) error
 }
 

@@ -60,6 +60,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSessionsByUsernameStmt, err = db.PrepareContext(ctx, listSessionsByUsername); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionsByUsername: %w", err)
 	}
+	if q.updateRequesterInvestigationSummaryStmt, err = db.PrepareContext(ctx, updateRequesterInvestigationSummary); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateRequesterInvestigationSummary: %w", err)
+	}
+	if q.updateSessionAnalysisStmt, err = db.PrepareContext(ctx, updateSessionAnalysis); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateSessionAnalysis: %w", err)
+	}
 	if q.upsertSessionSummaryStmt, err = db.PrepareContext(ctx, upsertSessionSummary); err != nil {
 		return nil, fmt.Errorf("error preparing query UpsertSessionSummary: %w", err)
 	}
@@ -128,6 +134,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSessionsByUsernameStmt: %w", cerr)
 		}
 	}
+	if q.updateRequesterInvestigationSummaryStmt != nil {
+		if cerr := q.updateRequesterInvestigationSummaryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateRequesterInvestigationSummaryStmt: %w", cerr)
+		}
+	}
+	if q.updateSessionAnalysisStmt != nil {
+		if cerr := q.updateSessionAnalysisStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateSessionAnalysisStmt: %w", cerr)
+		}
+	}
 	if q.upsertSessionSummaryStmt != nil {
 		if cerr := q.upsertSessionSummaryStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing upsertSessionSummaryStmt: %w", cerr)
@@ -170,39 +186,43 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 }
 
 type Queries struct {
-	db                                     DBTX
-	tx                                     *sql.Tx
-	createSessionStmt                      *sql.Stmt
-	endSessionStmt                         *sql.Stmt
-	getSessionStmt                         *sql.Stmt
-	insertAnalyzerEventStmt                *sql.Stmt
-	insertCommandStmt                      *sql.Stmt
-	insertRequesterInvestigationStmt       *sql.Stmt
-	listAnalyzerEventsStmt                 *sql.Stmt
-	listCorrelationCandidatesStmt          *sql.Stmt
-	listCorrelationSummariesStmt           *sql.Stmt
-	listSessionCommandsStmt                *sql.Stmt
-	listSessionsByPublicKeyFingerprintStmt *sql.Stmt
-	listSessionsByUsernameStmt             *sql.Stmt
-	upsertSessionSummaryStmt               *sql.Stmt
+	db                                      DBTX
+	tx                                      *sql.Tx
+	createSessionStmt                       *sql.Stmt
+	endSessionStmt                          *sql.Stmt
+	getSessionStmt                          *sql.Stmt
+	insertAnalyzerEventStmt                 *sql.Stmt
+	insertCommandStmt                       *sql.Stmt
+	insertRequesterInvestigationStmt        *sql.Stmt
+	listAnalyzerEventsStmt                  *sql.Stmt
+	listCorrelationCandidatesStmt           *sql.Stmt
+	listCorrelationSummariesStmt            *sql.Stmt
+	listSessionCommandsStmt                 *sql.Stmt
+	listSessionsByPublicKeyFingerprintStmt  *sql.Stmt
+	listSessionsByUsernameStmt              *sql.Stmt
+	updateRequesterInvestigationSummaryStmt *sql.Stmt
+	updateSessionAnalysisStmt               *sql.Stmt
+	upsertSessionSummaryStmt                *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
-		db:                                     tx,
-		tx:                                     tx,
-		createSessionStmt:                      q.createSessionStmt,
-		endSessionStmt:                         q.endSessionStmt,
-		getSessionStmt:                         q.getSessionStmt,
-		insertAnalyzerEventStmt:                q.insertAnalyzerEventStmt,
-		insertCommandStmt:                      q.insertCommandStmt,
-		insertRequesterInvestigationStmt:       q.insertRequesterInvestigationStmt,
-		listAnalyzerEventsStmt:                 q.listAnalyzerEventsStmt,
-		listCorrelationCandidatesStmt:          q.listCorrelationCandidatesStmt,
-		listCorrelationSummariesStmt:           q.listCorrelationSummariesStmt,
-		listSessionCommandsStmt:                q.listSessionCommandsStmt,
-		listSessionsByPublicKeyFingerprintStmt: q.listSessionsByPublicKeyFingerprintStmt,
-		listSessionsByUsernameStmt:             q.listSessionsByUsernameStmt,
-		upsertSessionSummaryStmt:               q.upsertSessionSummaryStmt,
+		db:                                      tx,
+		tx:                                      tx,
+		createSessionStmt:                       q.createSessionStmt,
+		endSessionStmt:                          q.endSessionStmt,
+		getSessionStmt:                          q.getSessionStmt,
+		insertAnalyzerEventStmt:                 q.insertAnalyzerEventStmt,
+		insertCommandStmt:                       q.insertCommandStmt,
+		insertRequesterInvestigationStmt:        q.insertRequesterInvestigationStmt,
+		listAnalyzerEventsStmt:                  q.listAnalyzerEventsStmt,
+		listCorrelationCandidatesStmt:           q.listCorrelationCandidatesStmt,
+		listCorrelationSummariesStmt:            q.listCorrelationSummariesStmt,
+		listSessionCommandsStmt:                 q.listSessionCommandsStmt,
+		listSessionsByPublicKeyFingerprintStmt:  q.listSessionsByPublicKeyFingerprintStmt,
+		listSessionsByUsernameStmt:              q.listSessionsByUsernameStmt,
+		updateRequesterInvestigationSummaryStmt: q.updateRequesterInvestigationSummaryStmt,
+		updateSessionAnalysisStmt:               q.updateSessionAnalysisStmt,
+		upsertSessionSummaryStmt:                q.upsertSessionSummaryStmt,
 	}
 }

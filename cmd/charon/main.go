@@ -65,6 +65,7 @@ func main() {
 				cfg.Analysis.QueueSize,
 				backpressure,
 			)
+			queue.SetResultSink(analyzer.StoreSink{Store: st})
 			queue.Start(ctx)
 			defer queue.Stop()
 		}

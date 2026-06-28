@@ -523,6 +523,39 @@ func (q *Queries) ListSessionsByUsername(ctx context.Context, arg ListSessionsBy
 	return items, nil
 }
 
+const updateRequesterInvestigationSummary = `-- name: UpdateRequesterInvestigationSummary :exec
+update requester_investigations
+set summary_json = ?
+where id = ?
+`
+
+type UpdateRequesterInvestigationSummaryParams struct {
+	SummaryJson string `json:"summary_json"`
+	ID          string `json:"id"`
+}
+
+func (q *Queries) UpdateRequesterInvestigationSummary(ctx context.Context, arg UpdateRequesterInvestigationSummaryParams) error {
+	_, err := q.exec(ctx, q.updateRequesterInvestigationSummaryStmt, updateRequesterInvestigationSummary, arg.SummaryJson, arg.ID)
+	return err
+}
+
+const updateSessionAnalysis = `-- name: UpdateSessionAnalysis :exec
+update sessions
+set risk_level = ?, confidence = ?
+where id = ?
+`
+
+type UpdateSessionAnalysisParams struct {
+	RiskLevel  sql.NullString `json:"risk_level"`
+	Confidence sql.NullString `json:"confidence"`
+	ID         string         `json:"id"`
+}
+
+func (q *Queries) UpdateSessionAnalysis(ctx context.Context, arg UpdateSessionAnalysisParams) error {
+	_, err := q.exec(ctx, q.updateSessionAnalysisStmt, updateSessionAnalysis, arg.RiskLevel, arg.Confidence, arg.ID)
+	return err
+}
+
 const upsertSessionSummary = `-- name: UpsertSessionSummary :exec
 insert into session_summaries (
   session_id, summary_json, facts_json, created_at

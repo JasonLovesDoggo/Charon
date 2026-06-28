@@ -11,6 +11,11 @@ update sessions
 set ended_at = ?, command_log_path = ?, summary_path = ?, risk_level = ?, confidence = ?
 where id = ?;
 
+-- name: UpdateSessionAnalysis :exec
+update sessions
+set risk_level = ?, confidence = ?
+where id = ?;
+
 -- name: GetSession :one
 select * from sessions
 where id = ?;
@@ -95,6 +100,11 @@ insert into requester_investigations (
 ) values (
   ?, ?, ?, ?, ?, ?, ?, ?
 );
+
+-- name: UpdateRequesterInvestigationSummary :exec
+update requester_investigations
+set summary_json = ?
+where id = ?;
 
 -- name: InsertAnalyzerEvent :exec
 insert into analyzer_events (
