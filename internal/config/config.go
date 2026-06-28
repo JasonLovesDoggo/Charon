@@ -1,0 +1,229 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+type Config struct {
+	Listen      ListenConfig      `toml:"listen"`
+	Logs        LogsConfig        `toml:"logs"`
+	Database    DatabaseConfig    `toml:"database"`
+	Upstream    UpstreamConfig    `toml:"upstream"`
+	Forwarding  ForwardingConfig  `toml:"forwarding"`
+	Analysis    AnalysisConfig    `toml:"analysis"`
+	Correlation CorrelationConfig `toml:"correlation"`
+	Users       []UserConfig      `toml:"users"`
+}
+
+type ListenConfig struct {
+	Address     string `toml:"address"`
+	HostKeyPath string `toml:"host_key_path"`
+}
+
+type LogsConfig struct {
+	Directory string `toml:"directory"`
+}
+
+type DatabaseConfig struct {
+	Path string `toml:"path"`
+}
+
+type UpstreamConfig struct {
+	Host               string `toml:"host"`
+	Port               int    `toml:"port"`
+	Username           string `toml:"username"`
+	Password           string `toml:"password"`
+	PrivateKeyPath     string `toml:"private_key_path"`
+	PrivateKeyPass     string `toml:"private_key_passphrase"`
+	KnownHostsPath     string `toml:"known_hosts_path"`
+	HostKeyFingerprint string `toml:"host_key_fingerprint"`
+}
+
+type ForwardingConfig struct {
+	TCP   bool `toml:"tcp"`
+	Agent bool `toml:"agent"`
+	X11   bool `toml:"x11"`
+}
+
+type AnalysisConfig struct {
+	Enabled                 bool                `toml:"enabled"`
+	Provider                string              `toml:"provider"`
+	BaseURL                 string              `toml:"base_url"`
+	APIKeyEnv               string              `toml:"api_key_env"`
+	Timeout                 string              `toml:"timeout"`
+	Workers                 int                 `toml:"workers"`
+	QueueSize               int                 `toml:"queue_size"`
+	QueueFullPolicy         string              `toml:"queue_full_policy"`
+	BackpressureLogInterval string              `toml:"backpressure_log_interval"`
+	MaxTranscriptBytes      int64               `toml:"max_transcript_bytes"`
+	Redact                  bool                `toml:"redact"`
+	Screener                AnalysisModelConfig `toml:"screener"`
+	Investigator            AnalysisModelConfig `toml:"investigator"`
+	StaticRules             []StaticRuleConfig  `toml:"static_rules"`
+}
+
+type AnalysisModelConfig struct {
+	Model           string `toml:"model"`
+	ReasoningEffort string `toml:"reasoning_effort"`
+	RunOn           string `toml:"run_on"`
+}
+
+type StaticRuleConfig struct {
+	Name             string   `toml:"name"`
+	Pattern          string   `toml:"pattern"`
+	RiskLevel        string   `toml:"risk_level"`
+	Categories       []string `toml:"categories"`
+	AttackTechniques []string `toml:"attack_techniques"`
+	Evidence         string   `toml:"evidence"`
+}
+
+type CorrelationConfig struct {
+	Enabled                 bool   `toml:"enabled"`
+	Lookback                string `toml:"lookback"`
+	MaxSessionsPerRequester int    `toml:"max_sessions_per_requester"`
+	MinRiskForInvestigation string `toml:"min_risk_for_investigation"`
+}
+
+type UserConfig struct {
+	Username           string   `toml:"username"`
+	Password           string   `toml:"password"`
+	PasswordHash       string   `toml:"password_hash"`
+	AuthorizedKeys     []string `toml:"authorized_keys"`
+	AuthorizedKeyFiles []string `toml:"authorized_key_files"`
+}
+
+func Load(path string) (Config, error) {
+	cfg := Defaults()
+	if _, err := os.Stat(path); err != nil {
+		return Config{}, err
+	}
+	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, cfg.Validate()
+}
+
+func Defaults() Config {
+	return Config{
+		Listen: ListenConfig{
+			Address: "0.0.0.0:2022",
+		},
+		Logs: LogsConfig{
+			Directory: "/var/log/charon/sessions",
+		},
+		Database: DatabaseConfig{
+			Path: "/var/lib/charon/charon.db",
+		},
+		Upstream: UpstreamConfig{
+			Port: 22,
+		},
+		Analysis: AnalysisConfig{
+			Provider:                "openai_compatible",
+			BaseURL:                 "https://openrouter.ai/api/v1",
+			APIKeyEnv:               "CHARON_ANALYZER_API_KEY",
+			Timeout:                 "30s",
+			Workers:                 1,
+			QueueSize:               32,
+			QueueFullPolicy:         "drop_and_log",
+			BackpressureLogInterval: "30s",
+			MaxTranscriptBytes:      200000,
+			Redact:                  true,
+			Screener: AnalysisModelConfig{
+				Model:           "qwen/qwen3.6-flash",
+				ReasoningEffort: "low",
+				RunOn:           "every_session",
+			},
+			Investigator: AnalysisModelConfig{
+				Model:           "openai/gpt-5.5",
+				ReasoningEffort: "high",
+				RunOn:           "high_risk_or_clustered",
+			},
+		},
+		Correlation: CorrelationConfig{
+			Enabled:                 true,
+			Lookback:                "7d",
+			MaxSessionsPerRequester: 50,
+			MinRiskForInvestigation: "medium",
+		},
+	}
+}
+
+func (c Config) Validate() error {
+	var errs []error
+	if _, _, err := net.SplitHostPort(c.Listen.Address); err != nil {
+		errs = append(errs, fmt.Errorf("listen.address: %w", err))
+	}
+	if c.Listen.HostKeyPath == "" {
+		errs = append(errs, errors.New("listen.host_key_path is required"))
+	}
+	if c.Logs.Directory == "" {
+		errs = append(errs, errors.New("logs.directory is required"))
+	}
+	if c.Database.Path == "" {
+		errs = append(errs, errors.New("database.path is required"))
+	}
+	if c.Upstream.Host == "" {
+		errs = append(errs, errors.New("upstream.host is required"))
+	}
+	if c.Upstream.Port <= 0 || c.Upstream.Port > 65535 {
+		errs = append(errs, errors.New("upstream.port must be 1-65535"))
+	}
+	if c.Upstream.Username == "" {
+		errs = append(errs, errors.New("upstream.username is required"))
+	}
+	if c.Upstream.Password == "" && c.Upstream.PrivateKeyPath == "" {
+		errs = append(errs, errors.New("upstream.password or upstream.private_key_path is required"))
+	}
+	if c.Upstream.KnownHostsPath == "" && c.Upstream.HostKeyFingerprint == "" {
+		errs = append(errs, errors.New("upstream.known_hosts_path or upstream.host_key_fingerprint is required"))
+	}
+	if len(c.Users) == 0 {
+		errs = append(errs, errors.New("at least one user is required"))
+	}
+	for i, user := range c.Users {
+		if user.Username == "" {
+			errs = append(errs, fmt.Errorf("users[%d].username is required", i))
+		}
+		if user.Password == "" && user.PasswordHash == "" && len(user.AuthorizedKeys) == 0 && len(user.AuthorizedKeyFiles) == 0 {
+			errs = append(errs, fmt.Errorf("users[%d] needs password, password_hash, authorized_keys, or authorized_key_files", i))
+		}
+	}
+	if _, err := c.Analysis.TimeoutDuration(); err != nil {
+		errs = append(errs, fmt.Errorf("analysis.timeout: %w", err))
+	}
+	if _, err := c.Analysis.BackpressureInterval(); err != nil {
+		errs = append(errs, fmt.Errorf("analysis.backpressure_log_interval: %w", err))
+	}
+	if c.Analysis.Workers < 1 {
+		errs = append(errs, errors.New("analysis.workers must be at least 1"))
+	}
+	if c.Analysis.QueueSize < 1 {
+		errs = append(errs, errors.New("analysis.queue_size must be at least 1"))
+	}
+	if c.Correlation.MaxSessionsPerRequester < 1 {
+		errs = append(errs, errors.New("correlation.max_sessions_per_requester must be at least 1"))
+	}
+	return errors.Join(errs...)
+}
+
+func (u UpstreamConfig) Address() string {
+	return net.JoinHostPort(u.Host, fmt.Sprintf("%d", u.Port))
+}
+
+func (a AnalysisConfig) TimeoutDuration() (time.Duration, error) {
+	return time.ParseDuration(a.Timeout)
+}
+
+func (a AnalysisConfig) BackpressureInterval() (time.Duration, error) {
+	return time.ParseDuration(a.BackpressureLogInterval)
+}
+
+func (c CorrelationConfig) LookbackDuration() (time.Duration, error) {
+	return time.ParseDuration(c.Lookback)
+}
