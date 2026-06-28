@@ -160,8 +160,8 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 
 	go bridgeGlobalRequests(upstreamConn, requests, s.cfg.Forwarding, s.logger)
 	go bridgeGlobalRequests(clientConn, upstreamRequests, s.cfg.Forwarding, s.logger)
-	go bridgeNewChannels(upstreamConn, channels, sessionLog, s.cfg.Forwarding, s.logger)
-	go bridgeNewChannels(clientConn, upstreamChannels, nil, s.cfg.Forwarding, s.logger)
+	go bridgeNewChannels(upstreamConn, channels, downstreamToUpstream, sessionLog, s.cfg.Forwarding, s.logger)
+	go bridgeNewChannels(clientConn, upstreamChannels, upstreamToDownstream, nil, s.cfg.Forwarding, s.logger)
 
 	_ = clientConn.Wait()
 	_ = sessionLog.Close()

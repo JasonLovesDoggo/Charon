@@ -11,22 +11,33 @@ import (
 
 func TestChannelAllowedDefaultsToSessionOnly(t *testing.T) {
 	for _, channelType := range []string{"session"} {
-		if !channelAllowed(channelType, config.ForwardingConfig{}) {
+		if !channelAllowed(channelType, downstreamToUpstream, config.ForwardingConfig{}) {
 			t.Fatalf("%s should be allowed", channelType)
 		}
 	}
 	for _, channelType := range []string{"direct-tcpip", "forwarded-tcpip", "auth-agent@openssh.com", "x11", "weird"} {
-		if channelAllowed(channelType, config.ForwardingConfig{}) {
+		if channelAllowed(channelType, downstreamToUpstream, config.ForwardingConfig{}) {
 			t.Fatalf("%s should be denied", channelType)
 		}
 	}
 }
 
-func TestChannelAllowedHonorsForwardingConfig(t *testing.T) {
+func TestChannelAllowedHonorsForwardingConfigByDirection(t *testing.T) {
 	cfg := config.ForwardingConfig{TCP: true, Agent: true, X11: true}
-	for _, channelType := range []string{"direct-tcpip", "forwarded-tcpip", "auth-agent@openssh.com", "x11"} {
-		if !channelAllowed(channelType, cfg) {
-			t.Fatalf("%s should be allowed", channelType)
+	if !channelAllowed("direct-tcpip", downstreamToUpstream, cfg) {
+		t.Fatal("direct-tcpip should be allowed downstream to upstream")
+	}
+	for _, channelType := range []string{"forwarded-tcpip", "auth-agent@openssh.com", "x11"} {
+		if channelAllowed(channelType, downstreamToUpstream, cfg) {
+			t.Fatalf("%s should be denied downstream to upstream", channelType)
+		}
+	}
+	if channelAllowed("direct-tcpip", upstreamToDownstream, cfg) {
+		t.Fatal("direct-tcpip should be denied upstream to downstream")
+	}
+	for _, channelType := range []string{"forwarded-tcpip", "auth-agent@openssh.com", "x11"} {
+		if !channelAllowed(channelType, upstreamToDownstream, cfg) {
+			t.Fatalf("%s should be allowed upstream to downstream", channelType)
 		}
 	}
 }
@@ -59,6 +70,12 @@ func TestGlobalRequestAllowedHonorsTCPConfig(t *testing.T) {
 	}
 	if !globalRequestAllowed("keepalive@openssh.com", config.ForwardingConfig{}) {
 		t.Fatal("unrelated global request should pass")
+	}
+	if globalRequestAllowed("streamlocal-forward@openssh.com", config.ForwardingConfig{TCP: true}) {
+		t.Fatal("streamlocal-forward should be denied")
+	}
+	if globalRequestAllowed("cancel-streamlocal-forward@openssh.com", config.ForwardingConfig{TCP: true}) {
+		t.Fatal("cancel-streamlocal-forward should be denied")
 	}
 }
 
