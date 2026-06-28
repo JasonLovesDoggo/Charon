@@ -61,13 +61,11 @@ func bridgeNewChannels(dst channelOpener, channels <-chan ssh.NewChannel, stdinL
 
 func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Request, upstream ssh.Channel, upstreamRequests <-chan *ssh.Request, stdinLog io.Writer, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	var wg sync.WaitGroup
-	wg.Add(6)
+	wg.Add(3)
 	go func() {
-		defer wg.Done()
 		forwardChannelRequests(upstream, clientRequests, forwarding, stdinLog, logger)
 	}()
 	go func() {
-		defer wg.Done()
 		forwardChannelRequests(client, upstreamRequests, forwarding, nil, logger)
 	}()
 	go func() {
@@ -77,10 +75,6 @@ func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Reques
 	go func() {
 		defer wg.Done()
 		copyAndCloseWrite(client, upstream, nil)
-	}()
-	go func() {
-		defer wg.Done()
-		copyAndCloseWrite(upstream.Stderr(), client.Stderr(), nil)
 	}()
 	go func() {
 		defer wg.Done()
