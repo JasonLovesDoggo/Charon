@@ -52,3 +52,26 @@ func TestSafePathSegmentUsesUnknownForEmptyNames(t *testing.T) {
 		t.Fatalf("safePathSegment() = %q", got)
 	}
 }
+
+func TestOpenKeepsTraversalUsernamesInsideLogDirectory(t *testing.T) {
+	dir := t.TempDir()
+	log, err := Open(dir, "../../root/.ssh", time.Date(2026, 6, 28, 17, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	rel, err := filepath.Rel(dir, log.Path)
+	if err != nil {
+		t.Fatalf("Rel() error = %v", err)
+	}
+	if strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+		t.Fatalf("log path escaped base directory: %q", log.Path)
+	}
+	firstSegment := strings.Split(rel, string(os.PathSeparator))[0]
+	if strings.Contains(firstSegment, "/") || strings.Contains(firstSegment, "\\") {
+		t.Fatalf("sanitized relative path = %q", rel)
+	}
+}
