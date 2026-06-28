@@ -29,3 +29,28 @@ func TestRedactAWSAccessKey(t *testing.T) {
 		t.Fatalf("Redact() leaked AWS key in %q", got)
 	}
 }
+
+func TestRedactFindingsRemovesCommandSecrets(t *testing.T) {
+	got := RedactFindings([]Finding{
+		{
+			RuleName:  "secret",
+			Command:   "curl -H 'Authorization: Bearer deadbeef' https://example.test",
+			RiskLevel: RiskHigh,
+			Evidence:  "token=abc123",
+			Categories: []string{
+				"credential_access",
+			},
+		},
+	})
+	if len(got) != 1 {
+		t.Fatalf("len(got) = %d", len(got))
+	}
+	for _, secret := range []string{"deadbeef", "abc123"} {
+		if strings.Contains(got[0].Command, secret) || strings.Contains(got[0].Evidence, secret) {
+			t.Fatalf("RedactFindings() leaked %q in %#v", secret, got[0])
+		}
+	}
+	if got[0].Categories[0] != "credential_access" {
+		t.Fatalf("Categories = %#v", got[0].Categories)
+	}
+}

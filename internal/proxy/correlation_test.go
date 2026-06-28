@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"charon/internal/analyzer"
+	"charon/internal/commandlog"
 	"charon/internal/config"
 	"charon/internal/store"
 )
@@ -159,6 +161,33 @@ func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("requester investigation rows = %d", count)
+	}
+}
+
+func TestWriteCommandSidecarRedactsFindingCommands(t *testing.T) {
+	rawPath := filepath.Join(t.TempDir(), "session.stdin.raw")
+	if err := os.WriteFile(rawPath, []byte("export TOKEN=rule-secret\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	path, err := writeCommandSidecar(rawPath, []commandlog.Command{
+		{Ordinal: 1, Text: "export TOKEN=rule-secret"},
+	}, []analyzer.Finding{
+		{
+			RuleName:  "secret",
+			Command:   "export TOKEN=rule-secret",
+			RiskLevel: analyzer.RiskHigh,
+			Evidence:  "token=rule-secret",
+		},
+	})
+	if err != nil {
+		t.Fatalf("writeCommandSidecar() error = %v", err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if strings.Contains(string(body), "rule-secret") {
+		t.Fatalf("sidecar leaked secret: %s", body)
 	}
 }
 

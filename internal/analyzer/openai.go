@@ -56,7 +56,8 @@ func (c OpenAICompatible) Analyze(ctx context.Context, req AnalysisRequest) (Ana
 		return AnalysisResult{}, errors.New("analysis model is required")
 	}
 	body, err := json.Marshal(chatRequest{
-		Model: req.Model,
+		Model:           req.Model,
+		ReasoningEffort: req.ReasoningEffort,
 		Messages: []chatMessage{
 			{Role: "system", Content: systemPrompt},
 			{Role: "user", Content: userPrompt(req)},
@@ -102,9 +103,10 @@ func (c OpenAICompatible) Analyze(ctx context.Context, req AnalysisRequest) (Ana
 }
 
 type chatRequest struct {
-	Model          string            `json:"model"`
-	Messages       []chatMessage     `json:"messages"`
-	ResponseFormat map[string]string `json:"response_format"`
+	Model           string            `json:"model"`
+	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
+	Messages        []chatMessage     `json:"messages"`
+	ResponseFormat  map[string]string `json:"response_format"`
 }
 
 type chatMessage struct {
@@ -140,7 +142,7 @@ func userPrompt(req AnalysisRequest) string {
 		PublicKeyFingerprint: req.PublicKeyFingerprint,
 		Scope:                req.Scope,
 		Commands:             redactedCommands,
-		RuleFindings:         req.RuleFindings,
+		RuleFindings:         RedactFindings(req.RuleFindings),
 		SessionSummaries:     req.SessionSummaries,
 		Instructions:         "Summarize actions, risk, evidence, touched files, remote hosts, accounts, privilege changes, data movement, and cross-session escalation patterns. Preserve concrete facts needed for later correlation. Do not invent facts.",
 	}

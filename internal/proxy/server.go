@@ -332,15 +332,16 @@ func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, en
 		}
 	}
 	summaryPath := sidecarPath(state.rawLogPath, "summary.json")
+	redactedFindings := analyzer.RedactFindings(findings)
 	summaryJSON := findingsJSON(map[string]any{
 		"summary":       "static analysis completed",
 		"risk_level":    risk,
 		"command_count": len(commands),
-		"findings":      findings,
+		"findings":      redactedFindings,
 	})
 	factsJSON := findingsJSON(map[string]any{
 		"commands": commandTexts(commands),
-		"findings": findings,
+		"findings": redactedFindings,
 	})
 	_ = os.WriteFile(summaryPath, []byte(summaryJSON+"\n"), 0o600)
 	_ = s.store.UpsertSessionSummary(ctx, store.UpsertSessionSummaryParams{
@@ -371,14 +372,15 @@ func writeCommandSidecar(rawPath string, commands []commandlog.Command, findings
 	defer file.Close()
 	enc := json.NewEncoder(file)
 	for _, command := range commands {
+		commandFindings := findingsForCommand(command.Text, findings)
 		if err := enc.Encode(map[string]any{
 			"ordinal":           command.Ordinal,
 			"command_redacted":  analyzer.Redact(command.Text),
 			"command_hash":      commandHash(command.Text),
-			"risk_level":        riskForCommand(command.Text, findings),
-			"categories":        categoriesForCommand(command.Text, findings),
-			"attack_techniques": techniquesForCommand(command.Text, findings),
-			"evidence":          evidenceForCommand(command.Text, findings),
+			"risk_level":        analyzer.MaxRisk(commandFindings),
+			"categories":        categoriesForFindings(commandFindings),
+			"attack_techniques": techniquesForFindings(commandFindings),
+			"evidence":          evidenceForFindings(commandFindings),
 		}); err != nil {
 			return "", err
 		}
@@ -405,41 +407,51 @@ func commandHash(command string) string {
 }
 
 func riskForCommand(command string, findings []analyzer.Finding) analyzer.RiskLevel {
+	return analyzer.MaxRisk(findingsForCommand(command, findings))
+}
+
+func findingsForCommand(command string, findings []analyzer.Finding) []analyzer.Finding {
 	var matches []analyzer.Finding
 	for _, finding := range findings {
 		if finding.Command == command {
 			matches = append(matches, finding)
 		}
 	}
-	return analyzer.MaxRisk(matches)
+	return analyzer.RedactFindings(matches)
 }
 
 func categoriesForCommand(command string, findings []analyzer.Finding) []string {
+	return categoriesForFindings(findingsForCommand(command, findings))
+}
+
+func categoriesForFindings(findings []analyzer.Finding) []string {
 	var out []string
 	for _, finding := range findings {
-		if finding.Command == command {
-			out = append(out, finding.Categories...)
-		}
+		out = append(out, finding.Categories...)
 	}
 	return out
 }
 
 func techniquesForCommand(command string, findings []analyzer.Finding) []string {
+	return techniquesForFindings(findingsForCommand(command, findings))
+}
+
+func techniquesForFindings(findings []analyzer.Finding) []string {
 	var out []string
 	for _, finding := range findings {
-		if finding.Command == command {
-			out = append(out, finding.AttackTechniques...)
-		}
+		out = append(out, finding.AttackTechniques...)
 	}
 	return out
 }
 
 func evidenceForCommand(command string, findings []analyzer.Finding) []string {
+	return evidenceForFindings(findingsForCommand(command, findings))
+}
+
+func evidenceForFindings(findings []analyzer.Finding) []string {
 	var out []string
 	for _, finding := range findings {
-		if finding.Command == command {
-			out = append(out, finding.Evidence)
-		}
+		out = append(out, finding.Evidence)
 	}
 	return out
 }
