@@ -1,0 +1,31 @@
+package analyzer
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRedactSecrets(t *testing.T) {
+	input := "export API_KEY=abc123 password=hunter2 Authorization: Bearer deadbeef"
+	got := Redact(input)
+	for _, secret := range []string{"abc123", "hunter2", "deadbeef"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("Redact() leaked %q in %q", secret, got)
+		}
+	}
+}
+
+func TestRedactPrivateKeyBlock(t *testing.T) {
+	input := "cat <<EOF\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\nEOF"
+	got := Redact(input)
+	if strings.Contains(got, "abc") || strings.Contains(got, "PRIVATE KEY-----") {
+		t.Fatalf("Redact() leaked private key in %q", got)
+	}
+}
+
+func TestRedactAWSAccessKey(t *testing.T) {
+	got := Redact("AWS_ACCESS_KEY_ID=AKIA1234567890ABCDEF")
+	if strings.Contains(got, "AKIA1234567890ABCDEF") {
+		t.Fatalf("Redact() leaked AWS key in %q", got)
+	}
+}
