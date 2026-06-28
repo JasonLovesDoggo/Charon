@@ -14,6 +14,10 @@ type requestSender interface {
 	SendRequest(name string, wantReply bool, payload []byte) (bool, []byte, error)
 }
 
+type channelOpener interface {
+	OpenChannel(name string, data []byte) (ssh.Channel, <-chan *ssh.Request, error)
+}
+
 func bridgeGlobalRequests(dst requestSender, requests <-chan *ssh.Request, logger *slog.Logger) {
 	for req := range requests {
 		ok, payload, err := dst.SendRequest(req.Type, req.WantReply, req.Payload)
@@ -30,13 +34,13 @@ func bridgeGlobalRequests(dst requestSender, requests <-chan *ssh.Request, logge
 	}
 }
 
-func bridgeNewChannels(upstream *ssh.Client, channels <-chan ssh.NewChannel, stdinLog io.Writer, forwarding config.ForwardingConfig, logger *slog.Logger) {
+func bridgeNewChannels(dst channelOpener, channels <-chan ssh.NewChannel, stdinLog io.Writer, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	for clientNewChannel := range channels {
 		if !channelAllowed(clientNewChannel.ChannelType(), forwarding) {
 			clientNewChannel.Reject(ssh.Prohibited, "channel type disabled by proxy policy")
 			continue
 		}
-		upstreamChannel, upstreamRequests, err := upstream.OpenChannel(clientNewChannel.ChannelType(), clientNewChannel.ExtraData())
+		upstreamChannel, upstreamRequests, err := dst.OpenChannel(clientNewChannel.ChannelType(), clientNewChannel.ExtraData())
 		if err != nil {
 			rejectChannel(clientNewChannel, err)
 			continue

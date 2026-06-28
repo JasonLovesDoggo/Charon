@@ -139,16 +139,25 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 		sessionLog.Close()
 		return
 	}
-	upstream, err := ssh.Dial("tcp", s.cfg.Upstream.Address(), upstreamConfig)
+	upstreamTCP, err := net.DialTimeout("tcp", s.cfg.Upstream.Address(), timeout)
 	if err != nil {
 		s.logger.Error("upstream dial failed", "session", state.id, "upstream", s.cfg.Upstream.Address(), "error", err)
 		sessionLog.Close()
 		return
 	}
-	defer upstream.Close()
+	upstreamConn, upstreamChannels, upstreamRequests, err := ssh.NewClientConn(upstreamTCP, s.cfg.Upstream.Address(), upstreamConfig)
+	if err != nil {
+		s.logger.Error("upstream ssh handshake failed", "session", state.id, "upstream", s.cfg.Upstream.Address(), "error", err)
+		upstreamTCP.Close()
+		sessionLog.Close()
+		return
+	}
+	defer upstreamConn.Close()
 
-	go bridgeGlobalRequests(upstream, requests, s.logger)
-	go bridgeNewChannels(upstream, channels, sessionLog, s.cfg.Forwarding, s.logger)
+	go bridgeGlobalRequests(upstreamConn, requests, s.logger)
+	go bridgeGlobalRequests(clientConn, upstreamRequests, s.logger)
+	go bridgeNewChannels(upstreamConn, channels, sessionLog, s.cfg.Forwarding, s.logger)
+	go bridgeNewChannels(clientConn, upstreamChannels, nil, s.cfg.Forwarding, s.logger)
 
 	_ = clientConn.Wait()
 	_ = sessionLog.Close()
