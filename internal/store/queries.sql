@@ -65,6 +65,29 @@ where s.started_at >= sqlc.arg(lookback_start)
 order by s.started_at desc
 limit sqlc.arg(row_limit);
 
+-- name: ListCorrelationSummaries :many
+select
+  s.id as session_id,
+  s.username,
+  s.public_key_fingerprint,
+  s.started_at,
+  s.risk_level,
+  ss.summary_json,
+  ss.facts_json,
+  ss.created_at as summary_created_at
+from sessions s
+join session_summaries ss on ss.session_id = s.id
+where s.started_at >= sqlc.arg(lookback_start)
+  and (
+    s.username = sqlc.arg(username)
+    or (
+      sqlc.arg(public_key_fingerprint) != ''
+      and s.public_key_fingerprint = sqlc.arg(public_key_fingerprint)
+    )
+  )
+order by s.started_at desc
+limit sqlc.arg(row_limit);
+
 -- name: InsertRequesterInvestigation :exec
 insert into requester_investigations (
   id, join_username, join_public_key_fingerprint, lookback_start, lookback_end,
