@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -50,7 +52,8 @@ func TestQueueWorkerLogsCompletionToStore(t *testing.T) {
 	queue.now = func() time.Time { return time.Date(2026, 6, 28, 17, 0, 0, 0, time.UTC) }
 	queue.Start(ctx)
 	defer queue.Stop()
-	if !queue.Enqueue(ctx, AnalysisRequest{SessionID: "s1", Model: "model"}) {
+	summaryPath := filepath.Join(t.TempDir(), "summary.json")
+	if !queue.Enqueue(ctx, AnalysisRequest{SessionID: "s1", Model: "model", SummaryPath: summaryPath}) {
 		t.Fatal("Enqueue() = false")
 	}
 
@@ -62,6 +65,9 @@ func TestQueueWorkerLogsCompletionToStore(t *testing.T) {
 		}
 		for _, event := range events {
 			if event.Event == "analysis_completed" {
+				if _, err := os.Stat(summaryPath); err != nil {
+					t.Fatalf("summary sidecar was not written: %v", err)
+				}
 				return
 			}
 		}
