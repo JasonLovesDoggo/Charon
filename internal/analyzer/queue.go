@@ -22,9 +22,14 @@ type EventLogger interface {
 	LogAnalyzerEvent(ctx context.Context, event Event) error
 }
 
+type ResultSink interface {
+	SaveAnalysisResult(ctx context.Context, req AnalysisRequest, result AnalysisResult) error
+}
+
 type Queue struct {
 	client       Client
 	logger       EventLogger
+	resultSink   ResultSink
 	jobs         chan AnalysisRequest
 	workers      int
 	backpressure time.Duration
@@ -52,6 +57,10 @@ func NewQueue(client Client, logger EventLogger, workers int, queueSize int, bac
 		backpressure: backpressure,
 		now:          time.Now,
 	}
+}
+
+func (q *Queue) SetResultSink(sink ResultSink) {
+	q.resultSink = sink
 }
 
 func (q *Queue) Start(ctx context.Context) {
@@ -118,6 +127,18 @@ func (q *Queue) worker(ctx context.Context) {
 				event.PayloadJSON = jsonPayload(result)
 				if req.SummaryPath != "" {
 					writeAtomic(req.SummaryPath, []byte(event.PayloadJSON+"\n"))
+				}
+				if q.resultSink != nil {
+					if err := q.resultSink.SaveAnalysisResult(ctx, req, result); err != nil {
+						q.log(ctx, Event{
+							SessionID:   req.SessionID,
+							Event:       "analysis_result_persist_failed",
+							QueueDepth:  len(q.jobs),
+							QueueSize:   cap(q.jobs),
+							Workers:     q.workers,
+							PayloadJSON: jsonPayload(map[string]string{"error": err.Error()}),
+						})
+					}
 				}
 			}
 			q.log(ctx, event)
