@@ -2,7 +2,6 @@ package analyzer
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,7 +15,7 @@ func TestQueueLogsFullQueueToStore(t *testing.T) {
 	st := openAnalyzerStore(t, ctx)
 	defer st.Close()
 
-	queue := NewQueue(OpenAICompatible{}, storeEventLogger{st: st}, 1, 1, time.Hour)
+	queue := NewQueue(OpenAICompatible{}, StoreLogger{Store: st}, 1, 1, time.Hour)
 	queue.now = func() time.Time { return time.Date(2026, 6, 28, 17, 0, 0, 0, time.UTC) }
 	if !queue.Enqueue(ctx, AnalysisRequest{SessionID: "s1", Model: "model"}) {
 		t.Fatal("first Enqueue() = false")
@@ -47,7 +46,7 @@ func TestQueueWorkerLogsCompletionToStore(t *testing.T) {
 	}))
 	defer server.Close()
 
-	queue := NewQueue(OpenAICompatible{BaseURL: server.URL}, storeEventLogger{st: st}, 1, 4, time.Hour)
+	queue := NewQueue(OpenAICompatible{BaseURL: server.URL}, StoreLogger{Store: st}, 1, 4, time.Hour)
 	queue.now = func() time.Time { return time.Date(2026, 6, 28, 17, 0, 0, 0, time.UTC) }
 	queue.Start(ctx)
 	defer queue.Stop()
@@ -74,22 +73,6 @@ func TestQueueWorkerLogsCompletionToStore(t *testing.T) {
 	}
 }
 
-type storeEventLogger struct {
-	st *store.Store
-}
-
-func (l storeEventLogger) LogAnalyzerEvent(ctx context.Context, event Event) error {
-	return l.st.InsertAnalyzerEvent(ctx, store.InsertAnalyzerEventParams{
-		SessionID:   nullString(event.SessionID),
-		Event:       event.Event,
-		QueueDepth:  nullInt(event.QueueDepth),
-		QueueSize:   nullInt(event.QueueSize),
-		Workers:     nullInt(event.Workers),
-		PayloadJson: event.PayloadJSON,
-		CreatedAt:   event.CreatedAt,
-	})
-}
-
 func openAnalyzerStore(t *testing.T, ctx context.Context) *store.Store {
 	t.Helper()
 	st, err := store.Open(ctx, ":memory:")
@@ -97,12 +80,4 @@ func openAnalyzerStore(t *testing.T, ctx context.Context) *store.Store {
 		t.Fatalf("store.Open() error = %v", err)
 	}
 	return st
-}
-
-func nullString(s string) sql.NullString {
-	return sql.NullString{String: s, Valid: s != ""}
-}
-
-func nullInt(v int) sql.NullInt64 {
-	return sql.NullInt64{Int64: int64(v), Valid: v != 0}
 }
