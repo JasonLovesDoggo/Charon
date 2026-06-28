@@ -224,7 +224,7 @@ func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedA
 			Username:             state.username,
 			PublicKeyFingerprint: state.publicKeyFingerprint,
 			Scope:                "session",
-			Commands:             commandTexts,
+			Commands:             limitStringsBytes(commandTexts, s.cfg.Analysis.MaxTranscriptBytes),
 			RuleFindings:         findings,
 			Model:                s.cfg.Analysis.Screener.Model,
 			ReasoningEffort:      s.cfg.Analysis.Screener.ReasoningEffort,
@@ -477,6 +477,28 @@ func riskWeight(level analyzer.RiskLevel) int {
 	default:
 		return 1
 	}
+}
+
+func limitStringsBytes(values []string, maxBytes int64) []string {
+	if maxBytes < 1 {
+		return nil
+	}
+	var used int64
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if used >= maxBytes {
+			break
+		}
+		remaining := maxBytes - used
+		if int64(len(value)) <= remaining {
+			out = append(out, value)
+			used += int64(len(value))
+			continue
+		}
+		out = append(out, value[:remaining])
+		break
+	}
+	return out
 }
 
 func nullableString(s string) sql.NullString {

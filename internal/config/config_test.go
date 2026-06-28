@@ -193,6 +193,31 @@ func TestValidateRejectsUnknownQueuePolicy(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsUnsupportedAnalysisOptions(t *testing.T) {
+	cfg := validTestConfig()
+	cfg.Analysis.Provider = "bespoke"
+	cfg.Analysis.MaxTranscriptBytes = 0
+	cfg.Analysis.Redact = false
+	cfg.Analysis.Screener.RunOn = "sometimes"
+	cfg.Analysis.Investigator.RunOn = "never"
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil")
+	}
+	for _, want := range []string{
+		"analysis.provider",
+		"analysis.max_transcript_bytes",
+		"analysis.redact=false",
+		"analysis.screener.run_on",
+		"analysis.investigator.run_on",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Validate() error = %v, missing %q", err, want)
+		}
+	}
+}
+
 func writeConfig(t *testing.T, path string, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
