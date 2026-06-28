@@ -118,7 +118,7 @@ func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 
 	cfg := config.Defaults()
 	cfg.Analysis.Enabled = true
-	cfg.Analysis.Investigator.Model = "openai/gpt-5.5"
+	cfg.Analysis.Investigator.Model = "openai/gpt-5.5-20260423"
 	cfg.Correlation.Enabled = true
 	cfg.Correlation.Lookback = "24h"
 	cfg.Correlation.MaxSessionsPerRequester = 10
@@ -142,7 +142,7 @@ func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("investigator request was not sent")
 	}
-	if request.Model != "openai/gpt-5.5" {
+	if request.Model != "openai/gpt-5.5-20260423" {
 		t.Fatalf("Model = %q", request.Model)
 	}
 	prompt := request.Messages[1].Content
