@@ -1,0 +1,101 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadValidConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "charon.toml")
+	writeConfig(t, path, `
+[listen]
+address = "127.0.0.1:2022"
+host_key_path = "/keys/proxy"
+
+[logs]
+directory = "/logs"
+
+[database]
+path = "/data/charon.db"
+
+[upstream]
+host = "upstream"
+port = 2222
+username = "demo"
+password = "demo"
+host_key_fingerprint = "SHA256:abc"
+
+[[users]]
+username = "alice"
+password = "secret"
+`)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Listen.Address != "127.0.0.1:2022" {
+		t.Fatalf("Listen.Address = %q", cfg.Listen.Address)
+	}
+	if cfg.Analysis.Workers != 1 {
+		t.Fatalf("Analysis.Workers = %d", cfg.Analysis.Workers)
+	}
+	if cfg.Upstream.Address() != "upstream:2222" {
+		t.Fatalf("Upstream.Address() = %q", cfg.Upstream.Address())
+	}
+}
+
+func TestLoadRejectsMissingUpstreamAuth(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "charon.toml")
+	writeConfig(t, path, `
+[listen]
+host_key_path = "/keys/proxy"
+
+[upstream]
+host = "upstream"
+username = "demo"
+host_key_fingerprint = "SHA256:abc"
+
+[[users]]
+username = "alice"
+password = "secret"
+`)
+
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("Load() error = nil")
+	}
+	if !strings.Contains(err.Error(), "upstream.password or upstream.private_key_path") {
+		t.Fatalf("Load() error = %v", err)
+	}
+}
+
+func TestValidateRejectsBrokenDurations(t *testing.T) {
+	cfg := Defaults()
+	cfg.Listen.HostKeyPath = "/keys/proxy"
+	cfg.Upstream.Host = "upstream"
+	cfg.Upstream.Username = "demo"
+	cfg.Upstream.Password = "demo"
+	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
+	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	cfg.Analysis.Timeout = "eventually"
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil")
+	}
+	if !strings.Contains(err.Error(), "analysis.timeout") {
+		t.Fatalf("Validate() error = %v", err)
+	}
+}
+
+func writeConfig(t *testing.T, path string, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+}
