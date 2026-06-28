@@ -105,9 +105,31 @@ func TestOpenAICompatibleAnalyzeIncludesSessionSummaries(t *testing.T) {
 		t.Fatalf("ReasoningEffort = %q", seenBody.ReasoningEffort)
 	}
 	prompt := seenBody.Messages[1].Content
-	for _, want := range []string{"requester_investigation", "session_summaries", "listed files", "cross-session escalation"} {
+	for _, want := range []string{"requester_investigation", "session_summaries", "listed files", "source session IDs", "escalation links"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q: %s", want, prompt)
 		}
+	}
+}
+
+func TestOpenAICompatibleAnalyzeRejectsInvalidRisk(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"summary\":\"bad\",\"risk_level\":\"spicy\",\"confidence\":\"high\",\"sensitive_data_observed\":\"none\",\"findings\":[]}"}}]}`))
+	}))
+	defer server.Close()
+
+	client := OpenAICompatible{BaseURL: server.URL}
+	_, err := client.Analyze(context.Background(), AnalysisRequest{
+		SessionID: "s1",
+		Username:  "alice",
+		Model:     "qwen/qwen3.6-flash",
+	})
+	if err == nil {
+		t.Fatal("Analyze() error = nil")
+	}
+	if !strings.Contains(err.Error(), "risk_level") {
+		t.Fatalf("Analyze() error = %v", err)
 	}
 }
