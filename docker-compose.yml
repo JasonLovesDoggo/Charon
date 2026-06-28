@@ -1,0 +1,32 @@
+services:
+  upstream:
+    build:
+      context: .
+      dockerfile: deploy/upstream/Dockerfile
+    ports:
+      - "2222:22"
+    volumes:
+      - upstream-ssh:/etc/ssh
+
+  proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      - upstream
+    ports:
+      - "2022:2022"
+    environment:
+      CHARON_UPSTREAM_HOST: upstream
+      CHARON_UPSTREAM_PORT: "22"
+      CHARON_ANALYZER_API_KEY: ${CHARON_ANALYZER_API_KEY:-}
+    command: ["-config", "/etc/charon/charon.toml"]
+    volumes:
+      - ${CHARON_CONFIG:-./examples/charon.toml}:/etc/charon/charon.toml:ro
+      - ${CHARON_LOGS:-./logs}:/var/log/charon/sessions
+      - ${CHARON_DATA:-./data}:/var/lib/charon
+      - proxy-keys:/etc/charon/keys
+
+volumes:
+  upstream-ssh:
+  proxy-keys:
