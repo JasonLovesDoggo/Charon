@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"charon/internal/config"
 
@@ -64,15 +65,15 @@ func bridgeNewChannels(dst channelOpener, channels <-chan ssh.NewChannel, direct
 			logger.Debug("client channel accept failed", "type", clientNewChannel.ChannelType(), "error", err)
 			continue
 		}
-		var logWriter io.Writer
-		if clientNewChannel.ChannelType() == "session" {
-			logWriter = stdinLog
+		var logWriter *sessionInputLog
+		if clientNewChannel.ChannelType() == "session" && stdinLog != nil {
+			logWriter = newSessionInputLog(stdinLog)
 		}
 		go bridgeAcceptedChannel(clientChannel, clientRequests, upstreamChannel, upstreamRequests, logWriter, forwarding, logger)
 	}
 }
 
-func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Request, upstream ssh.Channel, upstreamRequests <-chan *ssh.Request, stdinLog io.Writer, forwarding config.ForwardingConfig, logger *slog.Logger) {
+func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Request, upstream ssh.Channel, upstreamRequests <-chan *ssh.Request, stdinLog *sessionInputLog, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() {
@@ -98,13 +99,16 @@ func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Reques
 	upstream.Close()
 }
 
-func forwardChannelRequests(dst ssh.Channel, requests <-chan *ssh.Request, forwarding config.ForwardingConfig, requestLog io.Writer, logger *slog.Logger) {
+func forwardChannelRequests(dst ssh.Channel, requests <-chan *ssh.Request, forwarding config.ForwardingConfig, requestLog *sessionInputLog, logger *slog.Logger) {
 	for req := range requests {
 		if !requestAllowed(req.Type, forwarding) {
 			if req.WantReply {
 				req.Reply(false, nil)
 			}
 			continue
+		}
+		if requestLog != nil && req.Type == "subsystem" {
+			requestLog.Disable()
 		}
 		if requestLog != nil && req.Type == "exec" {
 			logExecRequest(requestLog, req.Payload)
@@ -146,6 +150,29 @@ func copyAndCloseWrite(dst io.Writer, src io.Reader, tee io.Writer) {
 	if cw, ok := dst.(closeWriter); ok {
 		_ = cw.CloseWrite()
 	}
+}
+
+type sessionInputLog struct {
+	w       io.Writer
+	enabled atomic.Bool
+}
+
+func newSessionInputLog(w io.Writer) *sessionInputLog {
+	log := &sessionInputLog{w: w}
+	log.enabled.Store(true)
+	return log
+}
+
+func (l *sessionInputLog) Write(p []byte) (int, error) {
+	if l == nil || l.w == nil || !l.enabled.Load() {
+		return len(p), nil
+	}
+	_, _ = l.w.Write(p)
+	return len(p), nil
+}
+
+func (l *sessionInputLog) Disable() {
+	l.enabled.Store(false)
 }
 
 func rejectChannel(ch ssh.NewChannel, err error) {

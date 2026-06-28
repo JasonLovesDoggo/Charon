@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"charon/internal/config"
@@ -87,5 +89,40 @@ func TestLogExecRequestWritesCommandLine(t *testing.T) {
 	logExecRequest(&buf, payload)
 	if got := buf.String(); got != "whoami\n" {
 		t.Fatalf("logged command = %q", got)
+	}
+}
+
+func TestSessionInputLogIsBestEffort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "closed.log")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	log := newSessionInputLog(file)
+	n, err := log.Write([]byte("whoami\n"))
+	if err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if n != len("whoami\n") {
+		t.Fatalf("Write() n = %d", n)
+	}
+}
+
+func TestSessionInputLogCanBeDisabledForSubsystems(t *testing.T) {
+	var buf bytes.Buffer
+	log := newSessionInputLog(&buf)
+	log.Disable()
+	n, err := log.Write([]byte("binary data"))
+	if err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if n != len("binary data") {
+		t.Fatalf("Write() n = %d", n)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("disabled log wrote %q", buf.String())
 	}
 }
