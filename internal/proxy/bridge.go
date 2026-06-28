@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"sync"
 
+	"charon/internal/config"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -28,8 +30,12 @@ func bridgeGlobalRequests(dst requestSender, requests <-chan *ssh.Request, logge
 	}
 }
 
-func bridgeNewChannels(upstream *ssh.Client, channels <-chan ssh.NewChannel, stdinLog io.Writer, logger *slog.Logger) {
+func bridgeNewChannels(upstream *ssh.Client, channels <-chan ssh.NewChannel, stdinLog io.Writer, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	for clientNewChannel := range channels {
+		if !channelAllowed(clientNewChannel.ChannelType(), forwarding) {
+			clientNewChannel.Reject(ssh.Prohibited, "channel type disabled by proxy policy")
+			continue
+		}
 		upstreamChannel, upstreamRequests, err := upstream.OpenChannel(clientNewChannel.ChannelType(), clientNewChannel.ExtraData())
 		if err != nil {
 			rejectChannel(clientNewChannel, err)
@@ -45,20 +51,20 @@ func bridgeNewChannels(upstream *ssh.Client, channels <-chan ssh.NewChannel, std
 		if clientNewChannel.ChannelType() == "session" {
 			logWriter = stdinLog
 		}
-		go bridgeAcceptedChannel(clientChannel, clientRequests, upstreamChannel, upstreamRequests, logWriter, logger)
+		go bridgeAcceptedChannel(clientChannel, clientRequests, upstreamChannel, upstreamRequests, logWriter, forwarding, logger)
 	}
 }
 
-func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Request, upstream ssh.Channel, upstreamRequests <-chan *ssh.Request, stdinLog io.Writer, logger *slog.Logger) {
+func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Request, upstream ssh.Channel, upstreamRequests <-chan *ssh.Request, stdinLog io.Writer, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	var wg sync.WaitGroup
 	wg.Add(6)
 	go func() {
 		defer wg.Done()
-		forwardChannelRequests(upstream, clientRequests, logger)
+		forwardChannelRequests(upstream, clientRequests, forwarding, logger)
 	}()
 	go func() {
 		defer wg.Done()
-		forwardChannelRequests(client, upstreamRequests, logger)
+		forwardChannelRequests(client, upstreamRequests, forwarding, logger)
 	}()
 	go func() {
 		defer wg.Done()
@@ -81,8 +87,14 @@ func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Reques
 	upstream.Close()
 }
 
-func forwardChannelRequests(dst ssh.Channel, requests <-chan *ssh.Request, logger *slog.Logger) {
+func forwardChannelRequests(dst ssh.Channel, requests <-chan *ssh.Request, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	for req := range requests {
+		if !requestAllowed(req.Type, forwarding) {
+			if req.WantReply {
+				req.Reply(false, nil)
+			}
+			continue
+		}
 		ok, err := dst.SendRequest(req.Type, req.WantReply, req.Payload)
 		if req.WantReply {
 			if err != nil {
@@ -118,4 +130,30 @@ func rejectChannel(ch ssh.NewChannel, err error) {
 		return
 	}
 	ch.Reject(ssh.ConnectionFailed, err.Error())
+}
+
+func channelAllowed(channelType string, forwarding config.ForwardingConfig) bool {
+	switch channelType {
+	case "session":
+		return true
+	case "direct-tcpip", "forwarded-tcpip":
+		return forwarding.TCP
+	case "auth-agent@openssh.com":
+		return forwarding.Agent
+	case "x11":
+		return forwarding.X11
+	default:
+		return false
+	}
+}
+
+func requestAllowed(requestType string, forwarding config.ForwardingConfig) bool {
+	switch requestType {
+	case "auth-agent-req@openssh.com":
+		return forwarding.Agent
+	case "x11-req":
+		return forwarding.X11
+	default:
+		return true
+	}
 }
