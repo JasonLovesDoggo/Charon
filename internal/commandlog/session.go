@@ -1,0 +1,79 @@
+package commandlog
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type SessionLog struct {
+	ID        string
+	Username  string
+	StartedAt time.Time
+	Path      string
+	file      *os.File
+}
+
+func Open(directory string, username string, now time.Time) (*SessionLog, error) {
+	id, err := randomID()
+	if err != nil {
+		return nil, err
+	}
+	safeUser := safePathSegment(username)
+	userDir := filepath.Join(directory, safeUser)
+	if err := os.MkdirAll(userDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(userDir, 0o700); err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf("%s_%s.stdin.raw", now.UTC().Format("20060102T150405Z"), id)
+	path := filepath.Join(userDir, name)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	return &SessionLog{
+		ID:        id,
+		Username:  username,
+		StartedAt: now.UTC(),
+		Path:      path,
+		file:      file,
+	}, nil
+}
+
+func (l *SessionLog) Write(p []byte) (int, error) {
+	return l.file.Write(p)
+}
+
+func (l *SessionLog) Close() error {
+	return l.file.Close()
+}
+
+func safePathSegment(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteByte('_')
+	}
+	out := strings.Trim(b.String(), ".")
+	if out == "" {
+		return "unknown"
+	}
+	return out
+}
+
+func randomID() (string, error) {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
