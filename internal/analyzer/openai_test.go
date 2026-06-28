@@ -50,3 +50,46 @@ func TestOpenAICompatibleAnalyze(t *testing.T) {
 		t.Fatalf("request leaked secret: %s", body)
 	}
 }
+
+func TestOpenAICompatibleAnalyzeIncludesSessionSummaries(t *testing.T) {
+	var seenBody chatRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&seenBody); err != nil {
+			t.Fatalf("Decode() error = %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"summary\":\"clustered activity\",\"risk_level\":\"medium\",\"confidence\":\"medium\",\"sensitive_data_observed\":\"none\",\"findings\":[]}"}}]}`))
+	}))
+	defer server.Close()
+
+	client := OpenAICompatible{BaseURL: server.URL}
+	_, err := client.Analyze(context.Background(), AnalysisRequest{
+		SessionID: "s2",
+		Username:  "alice",
+		Scope:     "requester_investigation",
+		Model:     "openai/gpt-5.5",
+		SessionSummaries: []Summary{
+			{
+				SessionID:   "s1",
+				Username:    "alice",
+				StartedAt:   "2026-06-28T17:00:00Z",
+				RiskLevel:   RiskLow,
+				SummaryJSON: `{"summary":"listed files"}`,
+				FactsJSON:   `{"commands":["ls"]}`,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if len(seenBody.Messages) != 2 {
+		t.Fatalf("messages = %#v", seenBody.Messages)
+	}
+	prompt := seenBody.Messages[1].Content
+	for _, want := range []string{"requester_investigation", "session_summaries", "listed files", "cross-session escalation"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q: %s", want, prompt)
+		}
+	}
+}

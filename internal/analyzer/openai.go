@@ -18,11 +18,23 @@ type AnalysisRequest struct {
 	SessionID            string    `json:"session_id"`
 	Username             string    `json:"username"`
 	PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
+	Scope                string    `json:"scope,omitempty"`
 	Commands             []string  `json:"commands"`
 	RuleFindings         []Finding `json:"rule_findings"`
+	SessionSummaries     []Summary `json:"session_summaries,omitempty"`
 	Model                string    `json:"model"`
 	ReasoningEffort      string    `json:"reasoning_effort,omitempty"`
 	SummaryPath          string    `json:"summary_path,omitempty"`
+}
+
+type Summary struct {
+	SessionID            string    `json:"session_id"`
+	Username             string    `json:"username"`
+	PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
+	StartedAt            string    `json:"started_at"`
+	RiskLevel            RiskLevel `json:"risk_level,omitempty"`
+	SummaryJSON          string    `json:"summary_json"`
+	FactsJSON            string    `json:"facts_json"`
 }
 
 type AnalysisResult struct {
@@ -117,16 +129,20 @@ func userPrompt(req AnalysisRequest) string {
 		SessionID            string    `json:"session_id"`
 		Username             string    `json:"username"`
 		PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
+		Scope                string    `json:"scope,omitempty"`
 		Commands             []string  `json:"commands"`
 		RuleFindings         []Finding `json:"rule_findings"`
+		SessionSummaries     []Summary `json:"session_summaries,omitempty"`
 		Instructions         string    `json:"instructions"`
 	}{
 		SessionID:            req.SessionID,
 		Username:             req.Username,
 		PublicKeyFingerprint: req.PublicKeyFingerprint,
+		Scope:                req.Scope,
 		Commands:             redactedCommands,
 		RuleFindings:         req.RuleFindings,
-		Instructions:         "Summarize actions, risk, evidence, touched files, remote hosts, accounts, privilege changes, and data movement. Do not invent facts.",
+		SessionSummaries:     req.SessionSummaries,
+		Instructions:         "Summarize actions, risk, evidence, touched files, remote hosts, accounts, privilege changes, data movement, and cross-session escalation patterns. Preserve concrete facts needed for later correlation. Do not invent facts.",
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
