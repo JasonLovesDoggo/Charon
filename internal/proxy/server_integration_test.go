@@ -189,11 +189,115 @@ func TestServerForwardsPTYAndWindowChange(t *testing.T) {
 	}
 }
 
+func TestServerClosesClientWhenUpstreamDies(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	upstream := startClosingUpstream(t)
+	defer upstream.close()
+	dir := t.TempDir()
+	_, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer st.Close()
+
+	host, port := splitHostPort(t, upstream.addr)
+	cfg := config.Defaults()
+	cfg.Listen.Address = "127.0.0.1:0"
+	cfg.Listen.HostKeyPath = proxyHostKeyPath
+	cfg.Logs.Directory = dir
+	cfg.Database.Path = ":memory:"
+	cfg.Upstream.Host = host
+	cfg.Upstream.Port = port
+	cfg.Upstream.Username = "demo"
+	cfg.Upstream.Password = "demo"
+	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
+	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+
+	server, err := NewServer(cfg, st, nil, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- server.Serve(ctx, listener)
+	}()
+	defer func() {
+		cancel()
+		select {
+		case err := <-serveDone:
+			if err != nil {
+				t.Fatalf("Serve() error = %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Serve() did not stop")
+		}
+	}()
+
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+		User:            "alice",
+		Auth:            []ssh.AuthMethod{ssh.Password("alice")},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ssh.Dial(proxy) error = %v", err)
+	}
+	clientDone := make(chan error, 1)
+	go func() {
+		clientDone <- client.Wait()
+	}()
+	select {
+	case <-clientDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("client was not closed after upstream died")
+	}
+	waitForStoredSession(t, ctx, st)
+}
+
 type execUpstream struct {
 	addr    string
 	hostKey ssh.Signer
 	events  chan string
 	close   func()
+}
+
+func startClosingUpstream(t *testing.T) execUpstream {
+	t.Helper()
+	hostKey := testutil.NewSigner(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	events := make(chan string, 16)
+	go func() {
+		<-ctx.Done()
+		listener.Close()
+	}()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go handleClosingUpstreamConn(t, conn, hostKey)
+		}
+	}()
+	return execUpstream{
+		addr:    listener.Addr().String(),
+		hostKey: hostKey,
+		events:  events,
+		close: func() {
+			cancel()
+			listener.Close()
+		},
+	}
 }
 
 func startExecUpstream(t *testing.T) execUpstream {
@@ -258,6 +362,28 @@ func handleExecUpstreamConn(t *testing.T, conn net.Conn, hostKey ssh.Signer, eve
 		}
 		go handleExecRequests(channel, requests, events)
 	}
+}
+
+func handleClosingUpstreamConn(t *testing.T, conn net.Conn, hostKey ssh.Signer) {
+	t.Helper()
+	serverConfig := &ssh.ServerConfig{
+		PasswordCallback: func(meta ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			if meta.User() == "demo" && string(pass) == "demo" {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("bad credentials")
+		},
+	}
+	serverConfig.AddHostKey(hostKey)
+	sshConn, chans, reqs, err := ssh.NewServerConn(conn, serverConfig)
+	if err != nil {
+		conn.Close()
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	go discardChannels(chans)
+	time.Sleep(50 * time.Millisecond)
+	sshConn.Close()
 }
 
 func handleExecRequests(channel ssh.Channel, requests <-chan *ssh.Request, events chan<- string) {
