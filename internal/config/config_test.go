@@ -46,6 +46,13 @@ password = "secret"
 	if cfg.Upstream.Address() != "upstream:2222" {
 		t.Fatalf("Upstream.Address() = %q", cfg.Upstream.Address())
 	}
+	lookback, err := cfg.Correlation.LookbackDuration()
+	if err != nil {
+		t.Fatalf("Correlation.LookbackDuration() error = %v", err)
+	}
+	if lookback.Hours() != 168 {
+		t.Fatalf("Correlation.LookbackDuration() = %v", lookback)
+	}
 }
 
 func TestLoadRejectsMissingUpstreamAuth(t *testing.T) {
@@ -89,6 +96,25 @@ func TestValidateRejectsBrokenDurations(t *testing.T) {
 		t.Fatal("Validate() error = nil")
 	}
 	if !strings.Contains(err.Error(), "analysis.timeout") {
+		t.Fatalf("Validate() error = %v", err)
+	}
+}
+
+func TestValidateRejectsBrokenCorrelationLookback(t *testing.T) {
+	cfg := Defaults()
+	cfg.Listen.HostKeyPath = "/keys/proxy"
+	cfg.Upstream.Host = "upstream"
+	cfg.Upstream.Username = "demo"
+	cfg.Upstream.Password = "demo"
+	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
+	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	cfg.Correlation.Lookback = "last week"
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil")
+	}
+	if !strings.Contains(err.Error(), "correlation.lookback") {
 		t.Fatalf("Validate() error = %v", err)
 	}
 }
