@@ -196,11 +196,15 @@ func (c Config) Validate() error {
 			errs = append(errs, fmt.Errorf("users[%d] needs password, password_hash, authorized_keys, or authorized_key_files", i))
 		}
 	}
-	if _, err := c.Analysis.TimeoutDuration(); err != nil {
+	if duration, err := c.Analysis.TimeoutDuration(); err != nil {
 		errs = append(errs, fmt.Errorf("analysis.timeout: %w", err))
+	} else if duration <= 0 {
+		errs = append(errs, errors.New("analysis.timeout must be positive"))
 	}
-	if _, err := c.Analysis.BackpressureInterval(); err != nil {
+	if duration, err := c.Analysis.BackpressureInterval(); err != nil {
 		errs = append(errs, fmt.Errorf("analysis.backpressure_log_interval: %w", err))
+	} else if duration <= 0 {
+		errs = append(errs, errors.New("analysis.backpressure_log_interval must be positive"))
 	}
 	if c.Analysis.Workers < 1 {
 		errs = append(errs, errors.New("analysis.workers must be at least 1"))
@@ -211,8 +215,10 @@ func (c Config) Validate() error {
 	if c.Correlation.MaxSessionsPerRequester < 1 {
 		errs = append(errs, errors.New("correlation.max_sessions_per_requester must be at least 1"))
 	}
-	if _, err := c.Correlation.LookbackDuration(); err != nil {
+	if duration, err := c.Correlation.LookbackDuration(); err != nil {
 		errs = append(errs, fmt.Errorf("correlation.lookback: %w", err))
+	} else if duration <= 0 {
+		errs = append(errs, errors.New("correlation.lookback must be positive"))
 	}
 	return errors.Join(errs...)
 }

@@ -119,6 +119,33 @@ func TestValidateRejectsBrokenCorrelationLookback(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsNonPositiveDurations(t *testing.T) {
+	cfg := Defaults()
+	cfg.Listen.HostKeyPath = "/keys/proxy"
+	cfg.Upstream.Host = "upstream"
+	cfg.Upstream.Username = "demo"
+	cfg.Upstream.Password = "demo"
+	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
+	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	cfg.Analysis.Timeout = "0s"
+	cfg.Analysis.BackpressureLogInterval = "-1s"
+	cfg.Correlation.Lookback = "0d"
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil")
+	}
+	for _, want := range []string{
+		"analysis.timeout must be positive",
+		"analysis.backpressure_log_interval must be positive",
+		"correlation.lookback must be positive",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Validate() error = %v, missing %q", err, want)
+		}
+	}
+}
+
 func writeConfig(t *testing.T, path string, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
