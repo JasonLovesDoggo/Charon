@@ -146,9 +146,41 @@ func TestValidateRejectsNonPositiveDurations(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsUnknownRiskLevels(t *testing.T) {
+	cfg := validTestConfig()
+	cfg.Correlation.MinRiskForInvestigation = "spicy"
+	cfg.Analysis.StaticRules = []StaticRuleConfig{
+		{Name: "bad", Pattern: ".*", RiskLevel: "yikes"},
+	}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil")
+	}
+	for _, want := range []string{
+		"correlation.min_risk_for_investigation",
+		"analysis.static_rules[0].risk_level",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Validate() error = %v, missing %q", err, want)
+		}
+	}
+}
+
 func writeConfig(t *testing.T, path string, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
+}
+
+func validTestConfig() Config {
+	cfg := Defaults()
+	cfg.Listen.HostKeyPath = "/keys/proxy"
+	cfg.Upstream.Host = "upstream"
+	cfg.Upstream.Username = "demo"
+	cfg.Upstream.Password = "demo"
+	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
+	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	return cfg
 }
