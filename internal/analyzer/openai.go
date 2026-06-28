@@ -99,6 +99,9 @@ func (c OpenAICompatible) Analyze(ctx context.Context, req AnalysisRequest) (Ana
 	if err := json.Unmarshal([]byte(out.Choices[0].Message.Content), &result); err != nil {
 		return AnalysisResult{}, err
 	}
+	if err := validateAnalysisResult(result); err != nil {
+		return AnalysisResult{}, err
+	}
 	return result, nil
 }
 
@@ -120,7 +123,7 @@ type chatResponse struct {
 	} `json:"choices"`
 }
 
-const systemPrompt = `You assess SSH session command risk. Return only valid JSON with keys summary, risk_level, confidence, sensitive_data_observed, and findings. Preserve security-relevant facts for cross-session correlation.`
+const systemPrompt = `You assess SSH session command risk. Return only valid JSON with exactly these top-level keys: summary, risk_level, confidence, sensitive_data_observed, findings. risk_level must be one of none, low, medium, high, critical. confidence must be one of low, medium, high. findings must be an array of objects with rule_name, command, risk_level, categories, attack_techniques, and evidence. Preserve security-relevant facts for cross-session correlation.`
 
 func userPrompt(req AnalysisRequest) string {
 	redactedCommands := make([]string, 0, len(req.Commands))
@@ -144,11 +147,35 @@ func userPrompt(req AnalysisRequest) string {
 		Commands:             redactedCommands,
 		RuleFindings:         RedactFindings(req.RuleFindings),
 		SessionSummaries:     req.SessionSummaries,
-		Instructions:         "Summarize actions, risk, evidence, touched files, remote hosts, accounts, privilege changes, data movement, and cross-session escalation patterns. Preserve concrete facts needed for later correlation. Do not invent facts.",
+		Instructions:         "For session scope, summarize commands, touched files, remote hosts, accounts, privilege changes, data movement, and evidence. For requester_investigation scope, include source session IDs, shared username/key evidence, a timeline, escalation links across sessions, and aggregate risk. Preserve concrete facts needed for later correlation. Do not invent facts.",
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "{}"
 	}
 	return string(body)
+}
+
+func validateAnalysisResult(result AnalysisResult) error {
+	if result.Summary == "" {
+		return errors.New("analysis response summary is required")
+	}
+	if !validAnalysisRisk(result.RiskLevel) {
+		return fmt.Errorf("analysis response risk_level %q is invalid", result.RiskLevel)
+	}
+	switch result.Confidence {
+	case "low", "medium", "high":
+		return nil
+	default:
+		return fmt.Errorf("analysis response confidence %q is invalid", result.Confidence)
+	}
+}
+
+func validAnalysisRisk(level RiskLevel) bool {
+	switch level {
+	case RiskNone, RiskLow, RiskMedium, RiskHigh, RiskCritical:
+		return true
+	default:
+		return false
+	}
 }
