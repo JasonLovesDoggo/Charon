@@ -107,9 +107,92 @@ func TestServerProxiesExecAndLogsCommand(t *testing.T) {
 	}
 }
 
+func TestServerForwardsPTYAndWindowChange(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	upstream := startExecUpstream(t)
+	defer upstream.close()
+	dir := t.TempDir()
+	_, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer st.Close()
+
+	host, port := splitHostPort(t, upstream.addr)
+	cfg := config.Defaults()
+	cfg.Listen.HostKeyPath = proxyHostKeyPath
+	cfg.Logs.Directory = dir
+	cfg.Upstream.Host = host
+	cfg.Upstream.Port = port
+	cfg.Upstream.Username = "demo"
+	cfg.Upstream.Password = "demo"
+	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
+	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+
+	server, err := NewServer(cfg, st, nil, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- server.Serve(ctx, listener)
+	}()
+	defer func() {
+		cancel()
+		select {
+		case err := <-serveDone:
+			if err != nil {
+				t.Fatalf("Serve() error = %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Serve() did not stop")
+		}
+	}()
+
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+		User:            "alice",
+		Auth:            []ssh.AuthMethod{ssh.Password("alice")},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ssh.Dial(proxy) error = %v", err)
+	}
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession() error = %v", err)
+	}
+	if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{}); err != nil {
+		t.Fatalf("RequestPty() error = %v", err)
+	}
+	if err := session.Shell(); err != nil {
+		t.Fatalf("Shell() error = %v", err)
+	}
+	if err := session.WindowChange(40, 120); err != nil {
+		t.Fatalf("WindowChange() error = %v", err)
+	}
+	_ = session.Close()
+
+	seen := collectEvents(t, upstream.events, 3)
+	if !seen["pty-req"] {
+		t.Fatalf("pty-req was not forwarded: %#v", seen)
+	}
+	if !seen["window-change"] {
+		t.Fatalf("window-change was not forwarded: %#v", seen)
+	}
+}
+
 type execUpstream struct {
 	addr    string
 	hostKey ssh.Signer
+	events  chan string
 	close   func()
 }
 
@@ -121,6 +204,7 @@ func startExecUpstream(t *testing.T) execUpstream {
 		t.Fatalf("Listen() error = %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	events := make(chan string, 16)
 	go func() {
 		<-ctx.Done()
 		listener.Close()
@@ -131,12 +215,13 @@ func startExecUpstream(t *testing.T) execUpstream {
 			if err != nil {
 				return
 			}
-			go handleExecUpstreamConn(t, conn, hostKey)
+			go handleExecUpstreamConn(t, conn, hostKey, events)
 		}
 	}()
 	return execUpstream{
 		addr:    listener.Addr().String(),
 		hostKey: hostKey,
+		events:  events,
 		close: func() {
 			cancel()
 			listener.Close()
@@ -144,7 +229,7 @@ func startExecUpstream(t *testing.T) execUpstream {
 	}
 }
 
-func handleExecUpstreamConn(t *testing.T, conn net.Conn, hostKey ssh.Signer) {
+func handleExecUpstreamConn(t *testing.T, conn net.Conn, hostKey ssh.Signer, events chan<- string) {
 	t.Helper()
 	serverConfig := &ssh.ServerConfig{
 		PasswordCallback: func(meta ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
@@ -171,27 +256,34 @@ func handleExecUpstreamConn(t *testing.T, conn net.Conn, hostKey ssh.Signer) {
 		if err != nil {
 			return
 		}
-		go handleExecRequests(channel, requests)
+		go handleExecRequests(channel, requests, events)
 	}
 }
 
-func handleExecRequests(channel ssh.Channel, requests <-chan *ssh.Request) {
+func handleExecRequests(channel ssh.Channel, requests <-chan *ssh.Request, events chan<- string) {
 	defer channel.Close()
 	for req := range requests {
-		if req.Type != "exec" {
+		switch req.Type {
+		case "pty-req", "window-change", "shell":
+			events <- req.Type
+			if req.WantReply {
+				req.Reply(true, nil)
+			}
+		case "exec":
+			events <- req.Type
+			var payload struct {
+				Command string
+			}
+			ssh.Unmarshal(req.Payload, &payload)
+			req.Reply(true, nil)
+			io.WriteString(channel, "ran: "+payload.Command+"\n")
+			channel.SendRequest("exit-status", false, ssh.Marshal(struct {
+				Status uint32
+			}{Status: 0}))
+			return
+		default:
 			req.Reply(false, nil)
-			continue
 		}
-		var payload struct {
-			Command string
-		}
-		ssh.Unmarshal(req.Payload, &payload)
-		req.Reply(true, nil)
-		io.WriteString(channel, "ran: "+payload.Command+"\n")
-		channel.SendRequest("exit-status", false, ssh.Marshal(struct {
-			Status uint32
-		}{Status: 0}))
-		return
 	}
 }
 
@@ -218,6 +310,21 @@ func waitForStoredSession(t *testing.T, ctx context.Context, st *store.Store) st
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+func collectEvents(t *testing.T, events <-chan string, want int) map[string]bool {
+	t.Helper()
+	seen := map[string]bool{}
+	deadline := time.After(5 * time.Second)
+	for len(seen) < want {
+		select {
+		case event := <-events:
+			seen[event] = true
+		case <-deadline:
+			return seen
+		}
+	}
+	return seen
 }
 
 func splitHostPort(t *testing.T, addr string) (string, int) {
