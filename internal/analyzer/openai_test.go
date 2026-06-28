@@ -28,10 +28,19 @@ func TestOpenAICompatibleAnalyze(t *testing.T) {
 
 	client := OpenAICompatible{BaseURL: server.URL, APIKey: "secret"}
 	result, err := client.Analyze(context.Background(), AnalysisRequest{
-		SessionID: "s1",
-		Username:  "alice",
-		Model:     "qwen/qwen3.6-flash",
-		Commands:  []string{"cat /etc/shadow", "export API_KEY=abc123"},
+		SessionID:       "s1",
+		Username:        "alice",
+		Model:           "qwen/qwen3.6-flash",
+		ReasoningEffort: "low",
+		Commands:        []string{"cat /etc/shadow", "export API_KEY=abc123"},
+		RuleFindings: []Finding{
+			{
+				RuleName:  "secret",
+				Command:   "export TOKEN=rule-secret",
+				RiskLevel: RiskHigh,
+				Evidence:  "token=rule-secret",
+			},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Analyze() error = %v", err)
@@ -42,12 +51,17 @@ func TestOpenAICompatibleAnalyze(t *testing.T) {
 	if seenAuth != "Bearer secret" {
 		t.Fatalf("Authorization = %q", seenAuth)
 	}
+	if seenBody.ReasoningEffort != "low" {
+		t.Fatalf("ReasoningEffort = %q", seenBody.ReasoningEffort)
+	}
 	body, err := json.Marshal(seenBody)
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)
 	}
-	if strings.Contains(string(body), "abc123") {
-		t.Fatalf("request leaked secret: %s", body)
+	for _, secret := range []string{"abc123", "rule-secret"} {
+		if strings.Contains(string(body), secret) {
+			t.Fatalf("request leaked secret %q: %s", secret, body)
+		}
 	}
 }
 
@@ -65,10 +79,11 @@ func TestOpenAICompatibleAnalyzeIncludesSessionSummaries(t *testing.T) {
 
 	client := OpenAICompatible{BaseURL: server.URL}
 	_, err := client.Analyze(context.Background(), AnalysisRequest{
-		SessionID: "s2",
-		Username:  "alice",
-		Scope:     "requester_investigation",
-		Model:     "openai/gpt-5.5-20260423",
+		SessionID:       "s2",
+		Username:        "alice",
+		Scope:           "requester_investigation",
+		Model:           "openai/gpt-5.5-20260423",
+		ReasoningEffort: "high",
 		SessionSummaries: []Summary{
 			{
 				SessionID:   "s1",
@@ -85,6 +100,9 @@ func TestOpenAICompatibleAnalyzeIncludesSessionSummaries(t *testing.T) {
 	}
 	if len(seenBody.Messages) != 2 {
 		t.Fatalf("messages = %#v", seenBody.Messages)
+	}
+	if seenBody.ReasoningEffort != "high" {
+		t.Fatalf("ReasoningEffort = %q", seenBody.ReasoningEffort)
 	}
 	prompt := seenBody.Messages[1].Content
 	for _, want := range []string{"requester_investigation", "session_summaries", "listed files", "cross-session escalation"} {
