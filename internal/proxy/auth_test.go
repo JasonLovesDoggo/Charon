@@ -60,6 +60,22 @@ func TestAuthenticatorDeniesPasswordAfterRejectedPublicKey(t *testing.T) {
 	}
 }
 
+func TestAuthenticatorFailedPublicKeyIsPerConnection(t *testing.T) {
+	rightSigner := newSigner(t)
+	wrongSigner := newSigner(t)
+	auth := newTestAuthenticator(t, []config.UserConfig{{
+		Username:       "alice",
+		Password:       "secret",
+		AuthorizedKeys: []string{string(ssh.MarshalAuthorizedKey(rightSigner.PublicKey()))},
+	}})
+
+	err := runAuthClientErr(t, auth, "alice", ssh.PublicKeys(wrongSigner), ssh.Password("secret"))
+	if err == nil {
+		t.Fatal("first runAuthClientErr() error = nil")
+	}
+	runAuthClient(t, auth, "alice", ssh.Password("secret"))
+}
+
 func newTestAuthenticator(t *testing.T, users []config.UserConfig) *Authenticator {
 	t.Helper()
 	auth, err := NewAuthenticator(users)
@@ -94,10 +110,11 @@ func runAuthClientErr(t *testing.T, auth *Authenticator, username string, method
 		}
 		defer conn.Close()
 
+		connAuth := auth.ForConnection()
 		serverConfig := &ssh.ServerConfig{
-			PublicKeyCallback: auth.PublicKeyCallback,
-			PasswordCallback:  auth.PasswordCallback,
-			AuthLogCallback:   auth.AuthLogCallback,
+			PublicKeyCallback: connAuth.PublicKeyCallback,
+			PasswordCallback:  connAuth.PasswordCallback,
+			AuthLogCallback:   connAuth.AuthLogCallback,
 		}
 		serverConfig.AddHostKey(hostSigner)
 		sshConn, chans, reqs, err := ssh.NewServerConn(conn, serverConfig)

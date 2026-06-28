@@ -97,10 +97,11 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 
 func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	connAuth := s.authenticator.ForConnection()
 	serverConfig := &ssh.ServerConfig{
-		PublicKeyCallback: s.authenticator.PublicKeyCallback,
-		PasswordCallback:  s.authenticator.PasswordCallback,
-		AuthLogCallback:   s.authenticator.AuthLogCallback,
+		PublicKeyCallback: connAuth.PublicKeyCallback,
+		PasswordCallback:  connAuth.PasswordCallback,
+		AuthLogCallback:   connAuth.AuthLogCallback,
 		MaxAuthTries:      4,
 	}
 	serverConfig.AddHostKey(s.hostSigner)

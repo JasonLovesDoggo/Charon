@@ -15,9 +15,13 @@ import (
 )
 
 type Authenticator struct {
-	users         map[string]proxyUser
-	failedPubkeys map[string]struct{}
-	mu            sync.Mutex
+	users map[string]proxyUser
+}
+
+type ConnectionAuthenticator struct {
+	auth         *Authenticator
+	failedPubkey bool
+	mu           sync.Mutex
 }
 
 type proxyUser struct {
@@ -29,8 +33,7 @@ type proxyUser struct {
 
 func NewAuthenticator(users []config.UserConfig) (*Authenticator, error) {
 	auth := &Authenticator{
-		users:         make(map[string]proxyUser, len(users)),
-		failedPubkeys: make(map[string]struct{}),
+		users: make(map[string]proxyUser, len(users)),
 	}
 	for _, cfg := range users {
 		if _, exists := auth.users[cfg.Username]; exists {
@@ -63,6 +66,10 @@ func NewAuthenticator(users []config.UserConfig) (*Authenticator, error) {
 	return auth, nil
 }
 
+func (a *Authenticator) ForConnection() *ConnectionAuthenticator {
+	return &ConnectionAuthenticator{auth: a}
+}
+
 func (a *Authenticator) PublicKeyCallback(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 	user, ok := a.users[meta.User()]
 	if !ok {
@@ -78,12 +85,16 @@ func (a *Authenticator) PublicKeyCallback(meta ssh.ConnMetadata, key ssh.PublicK
 	}}, nil
 }
 
-func (a *Authenticator) PasswordCallback(meta ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
-	user, ok := a.users[meta.User()]
+func (c *ConnectionAuthenticator) PublicKeyCallback(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+	return c.auth.PublicKeyCallback(meta, key)
+}
+
+func (c *ConnectionAuthenticator) PasswordCallback(meta ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+	user, ok := c.auth.users[meta.User()]
 	if !ok {
 		return nil, errors.New("unknown user")
 	}
-	if len(user.keys) > 0 && a.hasFailedPubkey(meta) {
+	if len(user.keys) > 0 && c.hasFailedPubkey() {
 		return nil, errors.New("password fallback denied after rejected public key")
 	}
 	if !user.passwordOK(pass) {
@@ -95,28 +106,19 @@ func (a *Authenticator) PasswordCallback(meta ssh.ConnMetadata, pass []byte) (*s
 	}}, nil
 }
 
-func (a *Authenticator) AuthLogCallback(meta ssh.ConnMetadata, method string, err error) {
+func (c *ConnectionAuthenticator) AuthLogCallback(meta ssh.ConnMetadata, method string, err error) {
 	if method != "publickey" || err == nil {
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.failedPubkeys[a.attemptKey(meta)] = struct{}{}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failedPubkey = true
 }
 
-func (a *Authenticator) hasFailedPubkey(meta ssh.ConnMetadata) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	_, ok := a.failedPubkeys[a.attemptKey(meta)]
-	return ok
-}
-
-func (a *Authenticator) attemptKey(meta ssh.ConnMetadata) string {
-	remote := ""
-	if addr := meta.RemoteAddr(); addr != nil {
-		remote = addr.String()
-	}
-	return meta.User() + "|" + remote
+func (c *ConnectionAuthenticator) hasFailedPubkey() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failedPubkey
 }
 
 func (u proxyUser) passwordOK(pass []byte) bool {
