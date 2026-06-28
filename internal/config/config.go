@@ -215,12 +215,29 @@ func (c Config) Validate() error {
 	if c.Correlation.MaxSessionsPerRequester < 1 {
 		errs = append(errs, errors.New("correlation.max_sessions_per_requester must be at least 1"))
 	}
+	if !validRiskLevel(c.Correlation.MinRiskForInvestigation) {
+		errs = append(errs, fmt.Errorf("correlation.min_risk_for_investigation %q is invalid", c.Correlation.MinRiskForInvestigation))
+	}
 	if duration, err := c.Correlation.LookbackDuration(); err != nil {
 		errs = append(errs, fmt.Errorf("correlation.lookback: %w", err))
 	} else if duration <= 0 {
 		errs = append(errs, errors.New("correlation.lookback must be positive"))
 	}
+	for i, rule := range c.Analysis.StaticRules {
+		if !validRiskLevel(rule.RiskLevel) {
+			errs = append(errs, fmt.Errorf("analysis.static_rules[%d].risk_level %q is invalid", i, rule.RiskLevel))
+		}
+	}
 	return errors.Join(errs...)
+}
+
+func validRiskLevel(level string) bool {
+	switch level {
+	case "none", "low", "medium", "high", "critical":
+		return true
+	default:
+		return false
+	}
 }
 
 func (u UpstreamConfig) Address() string {
