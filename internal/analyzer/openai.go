@@ -22,6 +22,7 @@ type AnalysisRequest struct {
 	RuleFindings         []Finding `json:"rule_findings"`
 	Model                string    `json:"model"`
 	ReasoningEffort      string    `json:"reasoning_effort,omitempty"`
+	SummaryPath          string    `json:"summary_path,omitempty"`
 }
 
 type AnalysisResult struct {

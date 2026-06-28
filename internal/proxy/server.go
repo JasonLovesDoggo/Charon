@@ -226,6 +226,7 @@ func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedA
 			RuleFindings:         findings,
 			Model:                s.cfg.Analysis.Screener.Model,
 			ReasoningEffort:      s.cfg.Analysis.Screener.ReasoningEffort,
+			SummaryPath:          sidecarPath(state.rawLogPath, "llm.summary.json"),
 		})
 	}
 }
