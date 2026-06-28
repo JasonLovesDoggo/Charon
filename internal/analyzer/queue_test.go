@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,6 +75,51 @@ func TestQueueWorkerLogsCompletionToStore(t *testing.T) {
 		select {
 		case <-deadline:
 			t.Fatalf("analysis_completed not logged; events=%#v", events)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func TestQueueWorkerWritesFailureSidecar(t *testing.T) {
+	ctx := context.Background()
+	st := openAnalyzerStore(t, ctx)
+	defer st.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "provider unavailable", http.StatusBadGateway)
+	}))
+	defer server.Close()
+
+	queue := NewQueue(OpenAICompatible{BaseURL: server.URL}, StoreLogger{Store: st}, 1, 4, time.Hour)
+	queue.now = func() time.Time { return time.Date(2026, 6, 28, 17, 0, 0, 0, time.UTC) }
+	queue.Start(ctx)
+	defer queue.Stop()
+	summaryPath := filepath.Join(t.TempDir(), "summary.json")
+	if !queue.Enqueue(ctx, AnalysisRequest{SessionID: "s1", Model: "model", SummaryPath: summaryPath}) {
+		t.Fatal("Enqueue() = false")
+	}
+
+	deadline := time.After(5 * time.Second)
+	for {
+		events, err := st.ListAnalyzerEvents(ctx, 10)
+		if err != nil {
+			t.Fatalf("ListAnalyzerEvents() error = %v", err)
+		}
+		for _, event := range events {
+			if event.Event == "analysis_failed" {
+				errorPath := summaryPath + ".error.json"
+				body, err := os.ReadFile(errorPath)
+				if err != nil {
+					t.Fatalf("ReadFile(%q) error = %v", errorPath, err)
+				}
+				if !strings.Contains(string(body), "502 Bad Gateway") {
+					t.Fatalf("error sidecar = %s", body)
+				}
+				return
+			}
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("analysis_failed not logged; events=%#v", events)
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
