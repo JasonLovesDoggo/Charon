@@ -167,6 +167,19 @@ func TestValidateRejectsUnknownRiskLevels(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsUnknownQueuePolicy(t *testing.T) {
+	cfg := validTestConfig()
+	cfg.Analysis.QueueFullPolicy = "block_forever"
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil")
+	}
+	if !strings.Contains(err.Error(), "analysis.queue_full_policy") {
+		t.Fatalf("Validate() error = %v", err)
+	}
+}
+
 func writeConfig(t *testing.T, path string, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {

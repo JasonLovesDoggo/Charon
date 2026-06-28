@@ -212,6 +212,9 @@ func (c Config) Validate() error {
 	if c.Analysis.QueueSize < 1 {
 		errs = append(errs, errors.New("analysis.queue_size must be at least 1"))
 	}
+	if c.Analysis.QueueFullPolicy != "drop_and_log" {
+		errs = append(errs, fmt.Errorf("analysis.queue_full_policy %q is invalid", c.Analysis.QueueFullPolicy))
+	}
 	if c.Correlation.MaxSessionsPerRequester < 1 {
 		errs = append(errs, errors.New("correlation.max_sessions_per_requester must be at least 1"))
 	}
