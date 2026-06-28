@@ -39,10 +39,19 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{DB: db, Queries: New(db)}, nil
+	queries, err := Prepare(ctx, db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{DB: db, Queries: queries}, nil
 }
 
 func (s *Store) Close() error {
+	if err := s.Queries.Close(); err != nil {
+		_ = s.DB.Close()
+		return err
+	}
 	return s.DB.Close()
 }
 
