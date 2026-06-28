@@ -212,8 +212,23 @@ func (c Config) Validate() error {
 	if c.Analysis.QueueSize < 1 {
 		errs = append(errs, errors.New("analysis.queue_size must be at least 1"))
 	}
+	if c.Analysis.Provider != "openai_compatible" {
+		errs = append(errs, fmt.Errorf("analysis.provider %q is invalid", c.Analysis.Provider))
+	}
 	if c.Analysis.QueueFullPolicy != "drop_and_log" {
 		errs = append(errs, fmt.Errorf("analysis.queue_full_policy %q is invalid", c.Analysis.QueueFullPolicy))
+	}
+	if c.Analysis.MaxTranscriptBytes < 1 {
+		errs = append(errs, errors.New("analysis.max_transcript_bytes must be at least 1"))
+	}
+	if !c.Analysis.Redact {
+		errs = append(errs, errors.New("analysis.redact=false is not supported"))
+	}
+	if c.Analysis.Screener.RunOn != "every_session" {
+		errs = append(errs, fmt.Errorf("analysis.screener.run_on %q is invalid", c.Analysis.Screener.RunOn))
+	}
+	if c.Analysis.Investigator.RunOn != "high_risk_or_clustered" {
+		errs = append(errs, fmt.Errorf("analysis.investigator.run_on %q is invalid", c.Analysis.Investigator.RunOn))
 	}
 	if c.Correlation.MaxSessionsPerRequester < 1 {
 		errs = append(errs, errors.New("correlation.max_sessions_per_requester must be at least 1"))

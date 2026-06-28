@@ -68,6 +68,22 @@ func TestShouldInvestigateRequester(t *testing.T) {
 	}
 }
 
+func TestLimitStringsBytes(t *testing.T) {
+	got := limitStringsBytes([]string{"abc", "def", "ghi"}, 5)
+	want := []string{"abc", "de"}
+	if len(got) != len(want) {
+		t.Fatalf("len(got) = %d, want %d: %#v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if got := limitStringsBytes([]string{"abc"}, 0); got != nil {
+		t.Fatalf("limitStringsBytes() = %#v", got)
+	}
+}
+
 func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")
