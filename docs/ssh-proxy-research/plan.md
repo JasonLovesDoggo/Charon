@@ -397,7 +397,7 @@ reasoning_effort = "low"
 run_on = "every_session"
 
 [analysis.investigator]
-model = "openai/gpt-5.5"
+model = "openai/gpt-5.5-20260423"
 reasoning_effort = "high"
 run_on = "high_risk_or_clustered"
 
@@ -738,18 +738,18 @@ Use different models for different jobs:
 | --- | --- | --- | --- |
 | Screener | cheap OpenAI-compatible model | `qwen/qwen3.6-flash` on OpenRouter, or local Qwen behind Ollama | every completed session |
 | Enhanced screener | higher-quality but still cheap OpenAI-compatible model | `qwen/qwen3.7-plus` on OpenRouter | medium-risk sessions before investigator escalation |
-| Investigator | expensive reasoning model | `openai/gpt-5.5` with `reasoning_effort = "high"` | high-risk sessions and cross-session clusters |
+| Investigator | expensive reasoning model | `openai/gpt-5.5-20260423` with `reasoning_effort = "high"` | high-risk sessions and cross-session clusters |
 | Critical investigator | maximum accuracy option | `openai/gpt-5.5-pro` | rare critical or regulated investigations |
 | Offline local fallback | OpenAI-compatible local endpoint | Ollama with Qwen or Mistral Small | sensitive data or no cloud access |
 
-OpenRouter's model catalog currently exposes Qwen options with structured output support, and also exposes `openai/gpt-5.5` and `openai/gpt-5.5-pro` with high reasoning options. Treat exact model IDs as configuration, not code constants.
+OpenRouter's model catalog currently exposes Qwen options with structured output support, and also exposes `openai/gpt-5.5-20260423` and `openai/gpt-5.5-pro` with high reasoning options. Treat exact model IDs as configuration, not code constants.
 
 Current live-catalog notes from OpenRouter on 2026-06-28:
 
 - `qwen/qwen3.6-flash`: 1M context, structured outputs, response format support, low price, and reported 100% uptime over 30m/5m/1d at lookup time. This is the best default screener.
 - `qwen/qwen3.5-flash-02-23`: even cheaper, 1M context, structured outputs, and strong uptime. Use as budget screener if cost dominates.
 - `qwen/qwen3.7-plus`: 1M context, structured outputs, higher price than Flash. Use as enhanced screener when quality matters more than cheapest pass.
-- `openai/gpt-5.5`: 1.05M context, structured outputs, reasoning support, high reasoning option, OpenAI and Azure endpoints. This is the default investigator.
+- `openai/gpt-5.5-20260423`: 1.05M context, structured outputs, reasoning support, high reasoning option, OpenAI and Azure endpoints. This is the default investigator.
 - `openai/gpt-5.5-pro`: 1.05M context, structured outputs, higher price. Reserve for critical investigations.
 
 ### Local Runtime Recommendations
@@ -798,7 +798,7 @@ reasoning_effort = "low"
 run_on = "every_session"
 
 [analysis.investigator]
-model = "openai/gpt-5.5"
+model = "openai/gpt-5.5-20260423"
 reasoning_effort = "high"
 run_on = "high_risk_or_clustered"
 

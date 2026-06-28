@@ -49,12 +49,14 @@ reasoning_effort = "low"
 run_on = "every_session"
 
 [analysis.investigator]
-model = "openai/gpt-5.5"
+model = "openai/gpt-5.5-20260423"
 reasoning_effort = "high"
 run_on = "high_risk_or_clustered"
 ```
 
 The screener receives the current session commands and static rule findings. The investigator receives redacted session summaries and facts from the requester graph, not raw transcripts.
+
+The example investigator slug comes from OpenRouter benchmark data checked on 2026-06-28, where `openai/gpt-5.5-20260423` ranked among the strongest intelligence and agentic options. Treat model IDs as deploy-time config; OpenAI-compatible providers change catalogs faster than proxy code should change.
 
 ## Requester Correlation
 

@@ -142,7 +142,7 @@ func Defaults() Config {
 				RunOn:           "every_session",
 			},
 			Investigator: AnalysisModelConfig{
-				Model:           "openai/gpt-5.5",
+				Model:           "openai/gpt-5.5-20260423",
 				ReasoningEffort: "high",
 				RunOn:           "high_risk_or_clustered",
 			},

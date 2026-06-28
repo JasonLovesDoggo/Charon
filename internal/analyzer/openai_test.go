@@ -68,7 +68,7 @@ func TestOpenAICompatibleAnalyzeIncludesSessionSummaries(t *testing.T) {
 		SessionID: "s2",
 		Username:  "alice",
 		Scope:     "requester_investigation",
-		Model:     "openai/gpt-5.5",
+		Model:     "openai/gpt-5.5-20260423",
 		SessionSummaries: []Summary{
 			{
 				SessionID:   "s1",
