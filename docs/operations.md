@@ -19,6 +19,8 @@ When the session ends, Charon writes sidecars next to the raw log:
 
 Raw logs are sensitive. Treat the log directory like production secrets.
 
+Raw stdin logging is best-effort in the forwarding path. A log write failure is recorded through normal service logging but does not stop SSH forwarding. When a session channel switches to a subsystem such as SFTP, Charon disables stdin teeing for that channel so binary subsystem traffic is not analyzed as shell commands.
+
 ## Analyzer Queue
 
 The analyzer is disabled unless `[analysis].enabled = true` and the configured API key environment variable is present.
@@ -33,6 +35,8 @@ Default queue settings are intentionally conservative:
 If the queue is full when a session finishes, Charon records `analysis_skipped_queue_full` in `analyzer_events`. If the queue remains full on a monitoring tick, it records `analysis_backpressure` with `{"recommendation":"increase_workers"}`.
 
 Increase `workers` when sustained backpressure is expected and the provider rate limit allows it. Increase `queue_size` when bursts are common but average throughput is fine.
+
+Successful session analysis updates `session_summaries` and the session `risk_level`/`confidence` fields. Successful requester investigations update `requester_investigations.summary_json`. Sidecar files are still written for easy operator inspection.
 
 ## Model Flow
 
@@ -57,6 +61,8 @@ run_on = "high_risk_or_clustered"
 The screener receives the current session commands and static rule findings. The investigator receives redacted session summaries and facts from the requester graph, not raw transcripts.
 
 The example investigator slug comes from OpenRouter benchmark data checked on 2026-06-28, where `openai/gpt-5.5-20260423` ranked among the strongest intelligence and agentic options. Treat model IDs as deploy-time config; OpenAI-compatible providers change catalogs faster than proxy code should change.
+
+Some analyzer options are intentionally strict. `provider` must be `openai_compatible`, `queue_full_policy` must be `drop_and_log`, `redact` must remain true, and the current `run_on` values must match the supported screener/investigator flow. Unsupported values fail startup validation instead of being silently ignored.
 
 ## Requester Correlation
 
