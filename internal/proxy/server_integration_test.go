@@ -1,0 +1,234 @@
+package proxy
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"charon/internal/config"
+	"charon/internal/store"
+	"charon/internal/testutil"
+
+	"golang.org/x/crypto/ssh"
+)
+
+func TestServerProxiesExecAndLogsCommand(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	upstream := startExecUpstream(t)
+	defer upstream.close()
+	dir := t.TempDir()
+	_, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer st.Close()
+
+	host, port := splitHostPort(t, upstream.addr)
+	cfg := config.Defaults()
+	cfg.Listen.Address = "127.0.0.1:0"
+	cfg.Listen.HostKeyPath = proxyHostKeyPath
+	cfg.Logs.Directory = dir
+	cfg.Database.Path = ":memory:"
+	cfg.Upstream.Host = host
+	cfg.Upstream.Port = port
+	cfg.Upstream.Username = "demo"
+	cfg.Upstream.Password = "demo"
+	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
+	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+
+	server, err := NewServer(cfg, st, nil, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- server.Serve(ctx, listener)
+	}()
+	defer func() {
+		cancel()
+		select {
+		case err := <-serveDone:
+			if err != nil {
+				t.Fatalf("Serve() error = %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Serve() did not stop")
+		}
+	}()
+
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+		User:            "alice",
+		Auth:            []ssh.AuthMethod{ssh.Password("alice")},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ssh.Dial(proxy) error = %v", err)
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession() error = %v", err)
+	}
+	output, err := session.CombinedOutput("whoami")
+	if err != nil {
+		t.Fatalf("CombinedOutput() error = %v, output=%q", err, output)
+	}
+	if string(output) != "ran: whoami\n" {
+		t.Fatalf("output = %q", output)
+	}
+	client.Close()
+
+	proxied := waitForStoredSession(t, ctx, st)
+	raw, err := os.ReadFile(proxied.RawLogPath)
+	if err != nil {
+		t.Fatalf("ReadFile(raw log) error = %v", err)
+	}
+	if !strings.Contains(string(raw), "whoami\n") {
+		t.Fatalf("raw log = %q", raw)
+	}
+	commands, err := st.ListSessionCommands(ctx, proxied.ID)
+	if err != nil {
+		t.Fatalf("ListSessionCommands() error = %v", err)
+	}
+	if len(commands) != 1 || commands[0].CommandRedacted != "whoami" {
+		t.Fatalf("commands = %#v", commands)
+	}
+}
+
+type execUpstream struct {
+	addr    string
+	hostKey ssh.Signer
+	close   func()
+}
+
+func startExecUpstream(t *testing.T) execUpstream {
+	t.Helper()
+	hostKey := testutil.NewSigner(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-ctx.Done()
+		listener.Close()
+	}()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go handleExecUpstreamConn(t, conn, hostKey)
+		}
+	}()
+	return execUpstream{
+		addr:    listener.Addr().String(),
+		hostKey: hostKey,
+		close: func() {
+			cancel()
+			listener.Close()
+		},
+	}
+}
+
+func handleExecUpstreamConn(t *testing.T, conn net.Conn, hostKey ssh.Signer) {
+	t.Helper()
+	serverConfig := &ssh.ServerConfig{
+		PasswordCallback: func(meta ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			if meta.User() == "demo" && string(pass) == "demo" {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("bad credentials")
+		},
+	}
+	serverConfig.AddHostKey(hostKey)
+	sshConn, chans, reqs, err := ssh.NewServerConn(conn, serverConfig)
+	if err != nil {
+		conn.Close()
+		return
+	}
+	defer sshConn.Close()
+	go ssh.DiscardRequests(reqs)
+	for ch := range chans {
+		if ch.ChannelType() != "session" {
+			ch.Reject(ssh.UnknownChannelType, "session only")
+			continue
+		}
+		channel, requests, err := ch.Accept()
+		if err != nil {
+			return
+		}
+		go handleExecRequests(channel, requests)
+	}
+}
+
+func handleExecRequests(channel ssh.Channel, requests <-chan *ssh.Request) {
+	defer channel.Close()
+	for req := range requests {
+		if req.Type != "exec" {
+			req.Reply(false, nil)
+			continue
+		}
+		var payload struct {
+			Command string
+		}
+		ssh.Unmarshal(req.Payload, &payload)
+		req.Reply(true, nil)
+		io.WriteString(channel, "ran: "+payload.Command+"\n")
+		channel.SendRequest("exit-status", false, ssh.Marshal(struct {
+			Status uint32
+		}{Status: 0}))
+		return
+	}
+}
+
+func waitForStoredSession(t *testing.T, ctx context.Context, st *store.Store) store.Session {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		sessions, err := st.ListSessionsByUsername(ctx, store.ListSessionsByUsernameParams{
+			Username:  "alice",
+			StartedAt: "2026-01-01T00:00:00Z",
+			Limit:     10,
+		})
+		if err != nil && err != sql.ErrNoRows {
+			t.Fatalf("ListSessionsByUsername() error = %v", err)
+		}
+		for _, session := range sessions {
+			if session.EndedAt.Valid {
+				return session
+			}
+		}
+		select {
+		case <-deadline:
+			t.Fatal("session was not finalized")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func splitHostPort(t *testing.T, addr string) (string, int) {
+	t.Helper()
+	host, portText, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("SplitHostPort() error = %v", err)
+	}
+	var port int
+	if _, err := fmt.Sscanf(portText, "%d", &port); err != nil {
+		t.Fatalf("Sscanf(port) error = %v", err)
+	}
+	return host, port
+}
