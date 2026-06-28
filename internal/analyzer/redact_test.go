@@ -30,6 +30,61 @@ func TestRedactAWSAccessKey(t *testing.T) {
 	}
 }
 
+func TestRedactCommonCommandSecrets(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		secrets []string
+	}{
+		{
+			name:    "quoted assignment",
+			input:   `export PASSWORD="correct horse battery staple"`,
+			secrets: []string{"correct horse battery staple"},
+		},
+		{
+			name:    "flag value",
+			input:   `mysql --password hunter2`,
+			secrets: []string{"hunter2"},
+		},
+		{
+			name:    "sshpass",
+			input:   `sshpass -p "letmein" ssh host`,
+			secrets: []string{"letmein"},
+		},
+		{
+			name:    "basic auth",
+			input:   `curl -H 'Authorization: Basic Zm9vOmJhcg==' https://example.test`,
+			secrets: []string{"Zm9vOmJhcg=="},
+		},
+		{
+			name:    "url userinfo",
+			input:   `curl https://alice:opensesame@example.test/path`,
+			secrets: []string{"alice:opensesame"},
+		},
+		{
+			name:    "openai key",
+			input:   `export OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz`,
+			secrets: []string{"sk-abcdefghijklmnopqrstuvwxyz"},
+		},
+		{
+			name:    "github token",
+			input:   `git clone https://ghp_abcdefghijklmnopqrstuvwxyz123456@github.com/org/repo`,
+			secrets: []string{"ghp_abcdefghijklmnopqrstuvwxyz123456"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Redact(tt.input)
+			for _, secret := range tt.secrets {
+				if strings.Contains(got, secret) {
+					t.Fatalf("Redact() leaked %q in %q", secret, got)
+				}
+			}
+		})
+	}
+}
+
 func TestRedactFindingsRemovesCommandSecrets(t *testing.T) {
 	got := RedactFindings([]Finding{
 		{
