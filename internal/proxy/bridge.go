@@ -18,6 +18,13 @@ type channelOpener interface {
 	OpenChannel(name string, data []byte) (ssh.Channel, <-chan *ssh.Request, error)
 }
 
+type channelDirection int
+
+const (
+	downstreamToUpstream channelDirection = iota
+	upstreamToDownstream
+)
+
 func bridgeGlobalRequests(dst requestSender, requests <-chan *ssh.Request, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	for req := range requests {
 		if !globalRequestAllowed(req.Type, forwarding) {
@@ -40,9 +47,9 @@ func bridgeGlobalRequests(dst requestSender, requests <-chan *ssh.Request, forwa
 	}
 }
 
-func bridgeNewChannels(dst channelOpener, channels <-chan ssh.NewChannel, stdinLog io.Writer, forwarding config.ForwardingConfig, logger *slog.Logger) {
+func bridgeNewChannels(dst channelOpener, channels <-chan ssh.NewChannel, direction channelDirection, stdinLog io.Writer, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	for clientNewChannel := range channels {
-		if !channelAllowed(clientNewChannel.ChannelType(), forwarding) {
+		if !channelAllowed(clientNewChannel.ChannelType(), direction, forwarding) {
 			clientNewChannel.Reject(ssh.Prohibited, "channel type disabled by proxy policy")
 			continue
 		}
@@ -149,11 +156,19 @@ func rejectChannel(ch ssh.NewChannel, err error) {
 	ch.Reject(ssh.ConnectionFailed, err.Error())
 }
 
-func channelAllowed(channelType string, forwarding config.ForwardingConfig) bool {
+func channelAllowed(channelType string, direction channelDirection, forwarding config.ForwardingConfig) bool {
+	if direction == downstreamToUpstream {
+		switch channelType {
+		case "session":
+			return true
+		case "direct-tcpip":
+			return forwarding.TCP
+		default:
+			return false
+		}
+	}
 	switch channelType {
-	case "session":
-		return true
-	case "direct-tcpip", "forwarded-tcpip":
+	case "forwarded-tcpip":
 		return forwarding.TCP
 	case "auth-agent@openssh.com":
 		return forwarding.Agent
@@ -179,6 +194,8 @@ func globalRequestAllowed(requestType string, forwarding config.ForwardingConfig
 	switch requestType {
 	case "tcpip-forward", "cancel-tcpip-forward":
 		return forwarding.TCP
+	case "streamlocal-forward@openssh.com", "cancel-streamlocal-forward@openssh.com":
+		return false
 	default:
 		return true
 	}
