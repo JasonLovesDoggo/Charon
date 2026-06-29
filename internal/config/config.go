@@ -126,7 +126,7 @@ func Defaults() Config {
 			Port: 22,
 		},
 		Analysis: AnalysisConfig{
-			Provider:                "openrouter",
+			Provider:                "openai_compatible",
 			BaseURL:                 "https://openrouter.ai/api/v1",
 			APIKeyEnv:               "CHARON_ANALYZER_API_KEY",
 			Timeout:                 "30s",
@@ -210,7 +210,7 @@ func (c Config) Validate() error {
 	if c.Analysis.Workers < 1 {
 		errs = append(errs, errors.New("analysis.workers must be at least 1"))
 	}
-	if c.Analysis.Provider != "openrouter" {
+	if c.Analysis.Provider != "openai_compatible" {
 		errs = append(errs, fmt.Errorf("analysis.provider %q is invalid", c.Analysis.Provider))
 	}
 	if c.Analysis.MaxTranscriptBytes < 1 {
