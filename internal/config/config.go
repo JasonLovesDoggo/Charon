@@ -14,13 +14,14 @@ import (
 
 type Config struct {
 	Listen      ListenConfig      `toml:"listen"`
+	LogStyle    string            `toml:"log_style"`
 	Logs        LogsConfig        `toml:"logs"`
 	Database    DatabaseConfig    `toml:"database"`
 	Upstream    UpstreamConfig    `toml:"upstream"`
-	Forwarding  ForwardingConfig  `toml:"forwarding"`
-	Analysis    AnalysisConfig    `toml:"analysis"`
-	Correlation CorrelationConfig `toml:"correlation"`
 	Users       []UserConfig      `toml:"users"`
+	Correlation CorrelationConfig `toml:"correlation"`
+	Analysis    AnalysisConfig    `toml:"analysis"`
+	Forwarding  ForwardingConfig  `toml:"forwarding"`
 }
 
 type ListenConfig struct {
@@ -38,13 +39,13 @@ type DatabaseConfig struct {
 
 type UpstreamConfig struct {
 	Host               string `toml:"host"`
-	Port               int    `toml:"port"`
 	Username           string `toml:"username"`
 	Password           string `toml:"password"`
 	PrivateKeyPath     string `toml:"private_key_path"`
 	PrivateKeyPass     string `toml:"private_key_passphrase"`
 	KnownHostsPath     string `toml:"known_hosts_path"`
 	HostKeyFingerprint string `toml:"host_key_fingerprint"`
+	Port               int    `toml:"port"`
 }
 
 type ForwardingConfig struct {
@@ -54,20 +55,20 @@ type ForwardingConfig struct {
 }
 
 type AnalysisConfig struct {
-	Enabled                 bool                `toml:"enabled"`
+	Screener                AnalysisModelConfig `toml:"screener"`
+	Investigator            AnalysisModelConfig `toml:"investigator"`
 	Provider                string              `toml:"provider"`
 	BaseURL                 string              `toml:"base_url"`
 	APIKeyEnv               string              `toml:"api_key_env"`
 	Timeout                 string              `toml:"timeout"`
-	Workers                 int                 `toml:"workers"`
-	QueueSize               int                 `toml:"queue_size"`
 	QueueFullPolicy         string              `toml:"queue_full_policy"`
 	BackpressureLogInterval string              `toml:"backpressure_log_interval"`
-	MaxTranscriptBytes      int64               `toml:"max_transcript_bytes"`
-	Redact                  bool                `toml:"redact"`
-	Screener                AnalysisModelConfig `toml:"screener"`
-	Investigator            AnalysisModelConfig `toml:"investigator"`
 	StaticRules             []StaticRuleConfig  `toml:"static_rules"`
+	QueueSize               int                 `toml:"queue_size"`
+	MaxTranscriptBytes      int64               `toml:"max_transcript_bytes"`
+	Workers                 int                 `toml:"workers"`
+	Redact                  bool                `toml:"redact"`
+	Enabled                 bool                `toml:"enabled"`
 }
 
 type AnalysisModelConfig struct {
@@ -80,16 +81,16 @@ type StaticRuleConfig struct {
 	Name             string   `toml:"name"`
 	Pattern          string   `toml:"pattern"`
 	RiskLevel        string   `toml:"risk_level"`
+	Evidence         string   `toml:"evidence"`
 	Categories       []string `toml:"categories"`
 	AttackTechniques []string `toml:"attack_techniques"`
-	Evidence         string   `toml:"evidence"`
 }
 
 type CorrelationConfig struct {
-	Enabled                 bool   `toml:"enabled"`
 	Lookback                string `toml:"lookback"`
-	MaxSessionsPerRequester int    `toml:"max_sessions_per_requester"`
 	MinRiskForInvestigation string `toml:"min_risk_for_investigation"`
+	MaxSessionsPerRequester int    `toml:"max_sessions_per_requester"`
+	Enabled                 bool   `toml:"enabled"`
 }
 
 type UserConfig struct {
@@ -113,6 +114,7 @@ func Load(path string) (Config, error) {
 
 func Defaults() Config {
 	return Config{
+		LogStyle: "json",
 		Listen: ListenConfig{
 			Address: "0.0.0.0:2022",
 		},
@@ -158,6 +160,9 @@ func Defaults() Config {
 
 func (c Config) Validate() error {
 	var errs []error
+	if c.LogStyle != "json" && c.LogStyle != "text" {
+		errs = append(errs, fmt.Errorf("log_style %q is invalid", c.LogStyle))
+	}
 	if _, _, err := net.SplitHostPort(c.Listen.Address); err != nil {
 		errs = append(errs, fmt.Errorf("listen.address: %w", err))
 	}

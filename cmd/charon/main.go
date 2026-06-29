@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,22 +19,23 @@ import (
 func main() {
 	configPath := flag.String("config", "", "path to TOML config file")
 	flag.Parse()
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logger := newLogger("json", os.Stderr)
 	if *configPath == "" {
 		logger.Error("missing -config")
 		os.Exit(2)
 	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		logger.Error("load config failed", "error", err)
+		logger.Error("load config failed", "err", err)
 		os.Exit(1)
 	}
+	logger = newLogger(cfg.LogStyle, os.Stderr)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	st, err := store.Open(ctx, cfg.Database.Path)
 	if err != nil {
-		logger.Error("open store failed", "error", err)
+		logger.Error("open store failed", "err", err)
 		os.Exit(1)
 	}
 	defer st.Close()
@@ -46,12 +48,12 @@ func main() {
 		} else {
 			timeout, err := cfg.Analysis.TimeoutDuration()
 			if err != nil {
-				logger.Error("invalid analysis timeout", "error", err)
+				logger.Error("invalid analysis timeout", "err", err)
 				os.Exit(1)
 			}
 			backpressure, err := cfg.Analysis.BackpressureInterval()
 			if err != nil {
-				logger.Error("invalid backpressure interval", "error", err)
+				logger.Error("invalid backpressure interval", "err", err)
 				os.Exit(1)
 			}
 			queue = analyzer.NewQueue(
@@ -73,12 +75,19 @@ func main() {
 
 	server, err := proxy.NewServer(cfg, st, queue, logger)
 	if err != nil {
-		logger.Error("create proxy failed", "error", err)
+		logger.Error("create proxy failed", "err", err)
 		os.Exit(1)
 	}
 	logger.Info("starting proxy", "address", cfg.Listen.Address, "upstream", cfg.Upstream.Address())
 	if err := server.ListenAndServe(ctx); err != nil {
-		logger.Error("proxy failed", "error", err)
+		logger.Error("proxy failed", "err", err)
 		os.Exit(1)
 	}
+}
+
+func newLogger(style string, w io.Writer) *slog.Logger {
+	if style == "text" {
+		return slog.New(slog.NewTextHandler(w, nil))
+	}
+	return slog.New(slog.NewJSONHandler(w, nil))
 }

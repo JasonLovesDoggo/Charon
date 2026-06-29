@@ -25,10 +25,10 @@ type ConnectionAuthenticator struct {
 }
 
 type proxyUser struct {
+	keys     map[string]ssh.PublicKey
 	username string
 	password string
 	hash     []byte
-	keys     map[string]ssh.PublicKey
 }
 
 func NewAuthenticator(users []config.UserConfig) (*Authenticator, error) {

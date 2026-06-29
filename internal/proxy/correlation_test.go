@@ -24,8 +24,8 @@ func TestShouldInvestigateRequester(t *testing.T) {
 	tests := []struct {
 		name         string
 		risk         analyzer.RiskLevel
-		summaryCount int
 		threshold    string
+		summaryCount int
 		want         bool
 	}{
 		{
