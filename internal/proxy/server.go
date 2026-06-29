@@ -85,11 +85,9 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 			}
 			return err
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			s.handleTCPConn(ctx, conn)
-		}()
+		})
 	}
 }
 

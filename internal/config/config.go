@@ -266,8 +266,8 @@ func (a AnalysisConfig) BackpressureInterval() (time.Duration, error) {
 }
 
 func (c CorrelationConfig) LookbackDuration() (time.Duration, error) {
-	if strings.HasSuffix(c.Lookback, "d") {
-		days, err := strconv.ParseFloat(strings.TrimSuffix(c.Lookback, "d"), 64)
+	if before, ok := strings.CutSuffix(c.Lookback, "d"); ok {
+		days, err := strconv.ParseFloat(before, 64)
 		if err != nil {
 			return 0, err
 		}
