@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-func TestOpenAICompatibleAnalyze(t *testing.T) {
+func TestOpenRouterAnalyze(t *testing.T) {
 	var seenAuth string
-	var seenBody chatRequest
+	var seenBody seenChatRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenAuth = r.Header.Get("Authorization")
 		if r.URL.Path != "/chat/completions" {
@@ -26,7 +26,7 @@ func TestOpenAICompatibleAnalyze(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := OpenAICompatible{BaseURL: server.URL, APIKey: "secret"}
+	client := OpenRouter{BaseURL: server.URL, APIKey: "secret"}
 	result, err := client.Analyze(context.Background(), AnalysisRequest{
 		SessionID:       "s1",
 		Username:        "alice",
@@ -54,6 +54,9 @@ func TestOpenAICompatibleAnalyze(t *testing.T) {
 	if seenBody.ReasoningEffort != "low" {
 		t.Fatalf("ReasoningEffort = %q", seenBody.ReasoningEffort)
 	}
+	if seenBody.ResponseFormat.Type != "json_object" {
+		t.Fatalf("ResponseFormat.Type = %q", seenBody.ResponseFormat.Type)
+	}
 	body, err := json.Marshal(seenBody)
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)
@@ -65,8 +68,8 @@ func TestOpenAICompatibleAnalyze(t *testing.T) {
 	}
 }
 
-func TestOpenAICompatibleAnalyzeIncludesSessionSummaries(t *testing.T) {
-	var seenBody chatRequest
+func TestOpenRouterAnalyzeIncludesSessionSummaries(t *testing.T) {
+	var seenBody seenChatRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&seenBody); err != nil {
 			t.Fatalf("Decode() error = %v", err)
@@ -77,7 +80,7 @@ func TestOpenAICompatibleAnalyzeIncludesSessionSummaries(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := OpenAICompatible{BaseURL: server.URL}
+	client := OpenRouter{BaseURL: server.URL}
 	_, err := client.Analyze(context.Background(), AnalysisRequest{
 		SessionID:       "s2",
 		Username:        "alice",
@@ -112,7 +115,7 @@ func TestOpenAICompatibleAnalyzeIncludesSessionSummaries(t *testing.T) {
 	}
 }
 
-func TestOpenAICompatibleAnalyzeRejectsInvalidRisk(t *testing.T) {
+func TestOpenRouterAnalyzeRejectsInvalidRisk(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -120,7 +123,7 @@ func TestOpenAICompatibleAnalyzeRejectsInvalidRisk(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := OpenAICompatible{BaseURL: server.URL}
+	client := OpenRouter{BaseURL: server.URL}
 	_, err := client.Analyze(context.Background(), AnalysisRequest{
 		SessionID: "s1",
 		Username:  "alice",
@@ -132,4 +135,16 @@ func TestOpenAICompatibleAnalyzeRejectsInvalidRisk(t *testing.T) {
 	if !strings.Contains(err.Error(), "risk_level") {
 		t.Fatalf("Analyze() error = %v", err)
 	}
+}
+
+type seenChatRequest struct {
+	ResponseFormat struct {
+		Type string `json:"type"`
+	} `json:"response_format"`
+	Model           string `json:"model"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	Messages        []struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	} `json:"messages"`
 }

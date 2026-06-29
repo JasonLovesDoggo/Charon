@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -78,10 +77,10 @@ func run(ctx context.Context, args []string) error {
 		id += "-" + strconv.Itoa(i+1)
 		worker := analyzer.Worker{
 			Queue: analyzer.JobQueue{Store: st},
-			Client: analyzer.OpenAICompatible{
-				BaseURL:    cfg.Analysis.BaseURL,
-				APIKey:     apiKey,
-				HTTPClient: &http.Client{Timeout: timeout},
+			Client: analyzer.OpenRouter{
+				BaseURL: cfg.Analysis.BaseURL,
+				APIKey:  apiKey,
+				Timeout: timeout,
 			},
 			Logger:             analyzer.StoreLogger{Store: st},
 			Sink:               analyzer.StoreSink{Store: st},
