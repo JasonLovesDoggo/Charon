@@ -163,16 +163,19 @@ func TestWriteCommandSidecarRedactsFindingCommands(t *testing.T) {
 	if err := os.WriteFile(rawPath, []byte("export TOKEN=rule-secret\n"), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	path, err := writeCommandSidecar(rawPath, []commandlog.Command{
+	commands := []commandlog.Command{
 		{Ordinal: 1, Text: "export TOKEN=rule-secret"},
-	}, []analyzer.Finding{
+	}
+	findings := []analyzer.Finding{
 		{
 			RuleName:  "secret",
 			Command:   "export TOKEN=rule-secret",
 			RiskLevel: analyzer.RiskHigh,
 			Evidence:  "token=rule-secret",
 		},
-	})
+	}
+	facts, _, _ := prepareCommandFacts(commands, findings)
+	path, err := writeCommandSidecar(rawPath, facts)
 	if err != nil {
 		t.Fatalf("writeCommandSidecar() error = %v", err)
 	}
