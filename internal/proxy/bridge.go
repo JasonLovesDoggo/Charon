@@ -24,7 +24,16 @@ type channelDirection int
 const (
 	downstreamToUpstream channelDirection = iota
 	upstreamToDownstream
+
+	copyBufferSize = 64 * 1024
 )
+
+var copyBufferPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, copyBufferSize)
+		return &b
+	},
+}
 
 func bridgeGlobalRequests(dst requestSender, requests <-chan *ssh.Request, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	for req := range requests {
@@ -76,10 +85,12 @@ func bridgeNewChannels(dst channelOpener, channels <-chan ssh.NewChannel, direct
 func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Request, upstream ssh.Channel, upstreamRequests <-chan *ssh.Request, stdinLog *sessionInputLog, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	var wg sync.WaitGroup
 	wg.Add(3)
+	upstreamRequestsDone := make(chan struct{})
 	go func() {
 		forwardChannelRequests(upstream, clientRequests, forwarding, stdinLog, logger)
 	}()
 	go func() {
+		defer close(upstreamRequestsDone)
 		forwardChannelRequests(client, upstreamRequests, forwarding, nil, logger)
 	}()
 	go func() {
@@ -95,6 +106,7 @@ func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Reques
 		copyAndCloseWrite(client.Stderr(), upstream.Stderr(), nil)
 	}()
 	wg.Wait()
+	<-upstreamRequestsDone
 	client.Close()
 	upstream.Close()
 }
@@ -146,7 +158,9 @@ func copyAndCloseWrite(dst io.Writer, src io.Reader, tee io.Writer) {
 	if tee != nil {
 		reader = io.TeeReader(src, tee)
 	}
-	_, _ = io.Copy(dst, reader)
+	bufp := copyBufferPool.Get().(*[]byte)
+	defer copyBufferPool.Put(bufp)
+	_, _ = io.CopyBuffer(dst, reader, *bufp)
 	if cw, ok := dst.(closeWriter); ok {
 		_ = cw.CloseWrite()
 	}
