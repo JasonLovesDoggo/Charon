@@ -40,6 +40,9 @@ password = "secret"
 	if cfg.Listen.Address != "127.0.0.1:2022" {
 		t.Fatalf("Listen.Address = %q", cfg.Listen.Address)
 	}
+	if cfg.LogStyle != "json" {
+		t.Fatalf("LogStyle = %q", cfg.LogStyle)
+	}
 	if cfg.Analysis.Workers != 1 {
 		t.Fatalf("Analysis.Workers = %d", cfg.Analysis.Workers)
 	}
@@ -215,6 +218,19 @@ func TestValidateRejectsUnsupportedAnalysisOptions(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("Validate() error = %v, missing %q", err, want)
 		}
+	}
+}
+
+func TestValidateRejectsUnknownLogStyle(t *testing.T) {
+	cfg := validTestConfig()
+	cfg.LogStyle = "xml"
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil")
+	}
+	if !strings.Contains(err.Error(), "log_style") {
+		t.Fatalf("Validate() error = %v", err)
 	}
 }
 

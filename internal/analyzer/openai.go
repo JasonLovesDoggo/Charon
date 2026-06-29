@@ -19,12 +19,12 @@ type AnalysisRequest struct {
 	Username             string    `json:"username"`
 	PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
 	Scope                string    `json:"scope,omitempty"`
-	Commands             []string  `json:"commands"`
-	RuleFindings         []Finding `json:"rule_findings"`
-	SessionSummaries     []Summary `json:"session_summaries,omitempty"`
 	Model                string    `json:"model"`
 	ReasoningEffort      string    `json:"reasoning_effort,omitempty"`
 	SummaryPath          string    `json:"summary_path,omitempty"`
+	Commands             []string  `json:"commands"`
+	RuleFindings         []Finding `json:"rule_findings"`
+	SessionSummaries     []Summary `json:"session_summaries,omitempty"`
 }
 
 type Summary struct {
@@ -46,9 +46,9 @@ type AnalysisResult struct {
 }
 
 type OpenAICompatible struct {
+	HTTPClient *http.Client
 	BaseURL    string
 	APIKey     string
-	HTTPClient *http.Client
 }
 
 func (c OpenAICompatible) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisResult, error) {
@@ -106,10 +106,10 @@ func (c OpenAICompatible) Analyze(ctx context.Context, req AnalysisRequest) (Ana
 }
 
 type chatRequest struct {
+	ResponseFormat  map[string]string `json:"response_format"`
 	Model           string            `json:"model"`
 	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
 	Messages        []chatMessage     `json:"messages"`
-	ResponseFormat  map[string]string `json:"response_format"`
 }
 
 type chatMessage struct {
@@ -135,10 +135,10 @@ func userPrompt(req AnalysisRequest) string {
 		Username             string    `json:"username"`
 		PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
 		Scope                string    `json:"scope,omitempty"`
+		Instructions         string    `json:"instructions"`
 		Commands             []string  `json:"commands"`
 		RuleFindings         []Finding `json:"rule_findings"`
 		SessionSummaries     []Summary `json:"session_summaries,omitempty"`
-		Instructions         string    `json:"instructions"`
 	}{
 		SessionID:            req.SessionID,
 		Username:             req.Username,

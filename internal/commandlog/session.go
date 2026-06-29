@@ -11,11 +11,11 @@ import (
 )
 
 type SessionLog struct {
+	StartedAt time.Time
+	file      *os.File
 	ID        string
 	Username  string
-	StartedAt time.Time
 	Path      string
-	file      *os.File
 }
 
 func Open(directory string, username string, now time.Time) (*SessionLog, error) {

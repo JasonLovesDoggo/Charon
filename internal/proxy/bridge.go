@@ -43,7 +43,7 @@ func bridgeGlobalRequests(dst requestSender, requests <-chan *ssh.Request, forwa
 			}
 		}
 		if err != nil {
-			logger.Debug("global request forwarding failed", "type", req.Type, "error", err)
+			logger.Debug("global request forwarding failed", "type", req.Type, "err", err)
 		}
 	}
 }
@@ -62,7 +62,7 @@ func bridgeNewChannels(dst channelOpener, channels <-chan ssh.NewChannel, direct
 		clientChannel, clientRequests, err := clientNewChannel.Accept()
 		if err != nil {
 			upstreamChannel.Close()
-			logger.Debug("client channel accept failed", "type", clientNewChannel.ChannelType(), "error", err)
+			logger.Debug("client channel accept failed", "type", clientNewChannel.ChannelType(), "err", err)
 			continue
 		}
 		var logWriter *sessionInputLog
@@ -122,7 +122,7 @@ func forwardChannelRequests(dst ssh.Channel, requests <-chan *ssh.Request, forwa
 			}
 		}
 		if err != nil {
-			logger.Debug("channel request forwarding failed", "type", req.Type, "error", err)
+			logger.Debug("channel request forwarding failed", "type", req.Type, "err", err)
 		}
 	}
 }

@@ -3,8 +3,8 @@ package commandlog
 import "strings"
 
 type Command struct {
-	Ordinal int
 	Text    string
+	Ordinal int
 }
 
 func ExtractCommands(raw []byte) []Command {

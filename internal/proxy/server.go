@@ -24,13 +24,13 @@ import (
 )
 
 type Server struct {
-	cfg           config.Config
-	authenticator *Authenticator
 	hostSigner    ssh.Signer
+	authenticator *Authenticator
 	store         *store.Store
 	analyzer      *analyzer.Queue
-	rules         []analyzer.Rule
 	logger        *slog.Logger
+	rules         []analyzer.Rule
+	cfg           config.Config
 }
 
 func NewServer(cfg config.Config, st *store.Store, queue *analyzer.Queue, logger *slog.Logger) (*Server, error) {
@@ -47,7 +47,7 @@ func NewServer(cfg config.Config, st *store.Store, queue *analyzer.Queue, logger
 		return nil, err
 	}
 	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+		logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	}
 	return &Server{
 		cfg:           cfg,
@@ -108,7 +108,7 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 
 	clientConn, channels, requests, err := ssh.NewServerConn(conn, serverConfig)
 	if err != nil {
-		s.logger.Info("client ssh handshake failed", "remote", conn.RemoteAddr().String(), "error", err)
+		s.logger.Info("client ssh handshake failed", "remote", conn.RemoteAddr().String(), "err", err)
 		return
 	}
 	defer clientConn.Close()
@@ -119,7 +119,7 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	keyFingerprint := clientConn.Permissions.Extensions["public_key_fingerprint"]
 	sessionLog, err := commandlog.Open(s.cfg.Logs.Directory, username, startedAt)
 	if err != nil {
-		s.logger.Error("session log open failed", "user", username, "error", err)
+		s.logger.Error("session log open failed", "user", username, "err", err)
 		return
 	}
 
@@ -140,19 +140,19 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	}
 	upstreamConfig, err := UpstreamClientConfig(s.cfg.Upstream, timeout)
 	if err != nil {
-		s.logger.Error("upstream config failed", "session", state.id, "error", err)
+		s.logger.Error("upstream config failed", "session", state.id, "err", err)
 		sessionLog.Close()
 		return
 	}
 	upstreamTCP, err := net.DialTimeout("tcp", s.cfg.Upstream.Address(), timeout)
 	if err != nil {
-		s.logger.Error("upstream dial failed", "session", state.id, "upstream", s.cfg.Upstream.Address(), "error", err)
+		s.logger.Error("upstream dial failed", "session", state.id, "upstream", s.cfg.Upstream.Address(), "err", err)
 		sessionLog.Close()
 		return
 	}
 	upstreamConn, upstreamChannels, upstreamRequests, err := ssh.NewClientConn(upstreamTCP, s.cfg.Upstream.Address(), upstreamConfig)
 	if err != nil {
-		s.logger.Error("upstream ssh handshake failed", "session", state.id, "upstream", s.cfg.Upstream.Address(), "error", err)
+		s.logger.Error("upstream ssh handshake failed", "session", state.id, "upstream", s.cfg.Upstream.Address(), "err", err)
 		upstreamTCP.Close()
 		sessionLog.Close()
 		return
@@ -217,14 +217,14 @@ func (s *Server) createSession(ctx context.Context, state sessionState) {
 		Confidence:           nullableString("high"),
 	})
 	if err != nil {
-		s.logger.Error("create session failed", "session", state.id, "error", err)
+		s.logger.Error("create session failed", "session", state.id, "err", err)
 	}
 }
 
 func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedAt time.Time) {
 	raw, err := os.ReadFile(state.rawLogPath)
 	if err != nil {
-		s.logger.Error("read raw session log failed", "session", state.id, "error", err)
+		s.logger.Error("read raw session log failed", "session", state.id, "err", err)
 		return
 	}
 	commands := commandlog.ExtractCommands(raw)
@@ -236,7 +236,7 @@ func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedA
 	risk := analyzer.MaxRisk(findings)
 	commandLogPath, err := writeCommandSidecar(state.rawLogPath, commands, findings)
 	if err != nil {
-		s.logger.Error("write command sidecar failed", "session", state.id, "error", err)
+		s.logger.Error("write command sidecar failed", "session", state.id, "err", err)
 	}
 	s.persistSessionFacts(ctx, state, endedAt, commands, findings, risk, commandLogPath)
 	s.enqueueRequesterInvestigation(ctx, state, endedAt, risk)
@@ -261,7 +261,7 @@ func (s *Server) enqueueRequesterInvestigation(ctx context.Context, state sessio
 	}
 	lookback, err := s.cfg.Correlation.LookbackDuration()
 	if err != nil {
-		s.logger.Error("correlation lookback invalid", "session", state.id, "error", err)
+		s.logger.Error("correlation lookback invalid", "session", state.id, "err", err)
 		return
 	}
 	summaries, err := s.store.ListCorrelationSummaries(ctx, store.ListCorrelationSummariesParams{
@@ -271,7 +271,7 @@ func (s *Server) enqueueRequesterInvestigation(ctx context.Context, state sessio
 		RowLimit:             int64(s.cfg.Correlation.MaxSessionsPerRequester),
 	})
 	if err != nil {
-		s.logger.Error("list correlation summaries failed", "session", state.id, "error", err)
+		s.logger.Error("list correlation summaries failed", "session", state.id, "err", err)
 		return
 	}
 	if !shouldInvestigateRequester(risk, len(summaries), s.cfg.Correlation.MinRiskForInvestigation) {
@@ -309,7 +309,7 @@ func (s *Server) enqueueRequesterInvestigation(ctx context.Context, state sessio
 		CreatedAt: endedAt.Format(time.RFC3339Nano),
 	})
 	if insertErr != nil {
-		s.logger.Error("insert requester investigation failed", "session", state.id, "error", insertErr)
+		s.logger.Error("insert requester investigation failed", "session", state.id, "err", insertErr)
 	}
 	s.analyzer.Enqueue(ctx, analyzer.AnalysisRequest{
 		SessionID:            investigationID,
@@ -350,7 +350,7 @@ func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, en
 			EvidenceJson:         findingsJSON(evidenceForCommand(command.Text, findings)),
 		})
 		if err != nil {
-			s.logger.Error("insert command failed", "session", state.id, "error", err)
+			s.logger.Error("insert command failed", "session", state.id, "err", err)
 		}
 	}
 	summaryPath := sidecarPath(state.rawLogPath, "summary.json")
@@ -381,7 +381,7 @@ func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, en
 		ID:             state.id,
 	})
 	if err != nil {
-		s.logger.Error("end session failed", "session", state.id, "error", err)
+		s.logger.Error("end session failed", "session", state.id, "err", err)
 	}
 }
 

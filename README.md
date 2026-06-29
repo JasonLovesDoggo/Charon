@@ -47,6 +47,7 @@ Use [examples/charon.analysis.toml](/Users/json/Projects/personal/Charon/example
 
 Main sections:
 
+- `log_style`: optional `json` default or `text`.
 - `[listen]`: proxy bind address and proxy host key path.
 - `[logs]`: raw stdin session log directory.
 - `[database]`: SQLite path.

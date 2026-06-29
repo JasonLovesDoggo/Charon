@@ -17,21 +17,21 @@ const (
 )
 
 type Rule struct {
-	Name             string
 	Pattern          *regexp.Regexp
+	Name             string
 	RiskLevel        RiskLevel
+	Evidence         string
 	Categories       []string
 	AttackTechniques []string
-	Evidence         string
 }
 
 type Finding struct {
 	RuleName         string    `json:"rule_name"`
 	Command          string    `json:"command"`
 	RiskLevel        RiskLevel `json:"risk_level"`
+	Evidence         string    `json:"evidence"`
 	Categories       []string  `json:"categories"`
 	AttackTechniques []string  `json:"attack_techniques"`
-	Evidence         string    `json:"evidence"`
 }
 
 func CompileRules(cfg []config.StaticRuleConfig) ([]Rule, error) {

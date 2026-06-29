@@ -261,10 +261,10 @@ func TestServerClosesClientWhenUpstreamDies(t *testing.T) {
 }
 
 type execUpstream struct {
-	addr    string
 	hostKey ssh.Signer
 	events  chan string
 	close   func()
+	addr    string
 }
 
 func startClosingUpstream(t *testing.T) execUpstream {

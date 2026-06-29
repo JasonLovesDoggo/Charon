@@ -11,11 +11,11 @@ import (
 type Event struct {
 	SessionID   string `json:"session_id,omitempty"`
 	Event       string `json:"event"`
+	PayloadJSON string `json:"payload_json,omitempty"`
+	CreatedAt   string `json:"created_at"`
 	QueueDepth  int    `json:"queue_depth,omitempty"`
 	QueueSize   int    `json:"queue_size,omitempty"`
 	Workers     int    `json:"workers,omitempty"`
-	PayloadJSON string `json:"payload_json,omitempty"`
-	CreatedAt   string `json:"created_at"`
 }
 
 type EventLogger interface {
@@ -31,11 +31,11 @@ type Queue struct {
 	logger       EventLogger
 	resultSink   ResultSink
 	jobs         chan AnalysisRequest
+	now          func() time.Time
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
 	workers      int
 	backpressure time.Duration
-	now          func() time.Time
-	wg           sync.WaitGroup
-	cancel       context.CancelFunc
 	stopOnce     sync.Once
 }
 
