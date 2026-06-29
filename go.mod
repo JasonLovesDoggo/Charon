@@ -6,6 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/OpenRouterTeam/go-sdk v0.5.0
 	github.com/cespare/xxhash/v2 v2.3.0
+	github.com/cloudflare/ahocorasick v0.0.0-20240916140611-054963ec9396
 	golang.org/x/crypto v0.53.0
 	modernc.org/sqlite v1.53.0
 )
