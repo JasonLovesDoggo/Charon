@@ -70,11 +70,8 @@ func (c OpenRouter) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisR
 	if err != nil {
 		return AnalysisResult{}, err
 	}
-	var result AnalysisResult
-	if err := json.Unmarshal([]byte(content), &result); err != nil {
-		return AnalysisResult{}, err
-	}
-	if err := validateAnalysisResult(result); err != nil {
+	result, err := decodeAnalysisResult(content)
+	if err != nil {
 		return AnalysisResult{}, err
 	}
 	return result, nil
@@ -139,7 +136,7 @@ func chatContent(resp *operations.SendChatCompletionRequestResponse) (string, er
 	return *content.Str, nil
 }
 
-const systemPrompt = `You assess SSH session command risk. Return only valid JSON with exactly these top-level keys: summary, risk_level, confidence, sensitive_data_observed, findings. risk_level must be one of none, low, medium, high, critical. confidence must be one of low, medium, high. findings must be an array of objects with rule_name, command, risk_level, categories, attack_techniques, and evidence. Preserve security-relevant facts for cross-session correlation.`
+const systemPrompt = `You assess SSH session command risk. Return only valid JSON with exactly these top-level keys: summary, risk_level, confidence, sensitive_data_observed, findings. risk_level must be one of none, low, medium, high, critical. confidence must be one of low, medium, high. sensitive_data_observed must be a string such as "none" or a concise description, never a boolean or array. findings must be an array of objects with rule_name, command, risk_level, categories, attack_techniques, and evidence. Preserve security-relevant facts for cross-session correlation.`
 
 func userPrompt(req AnalysisRequest) string {
 	redactedCommands := make([]string, 0, len(req.Commands))
@@ -185,6 +182,64 @@ func validateAnalysisResult(result AnalysisResult) error {
 	default:
 		return fmt.Errorf("analysis response confidence %q is invalid", result.Confidence)
 	}
+}
+
+func decodeAnalysisResult(content string) (AnalysisResult, error) {
+	var raw struct {
+		Summary               string          `json:"summary"`
+		RiskLevel             RiskLevel       `json:"risk_level"`
+		Confidence            string          `json:"confidence"`
+		SensitiveDataObserved json.RawMessage `json:"sensitive_data_observed"`
+		Findings              []Finding       `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(content), &raw); err != nil {
+		return AnalysisResult{}, err
+	}
+	observed, err := normalizeSensitiveDataObserved(raw.SensitiveDataObserved)
+	if err != nil {
+		return AnalysisResult{}, err
+	}
+	result := AnalysisResult{
+		Summary:               raw.Summary,
+		RiskLevel:             raw.RiskLevel,
+		Confidence:            raw.Confidence,
+		SensitiveDataObserved: observed,
+		Findings:              raw.Findings,
+	}
+	if err := validateAnalysisResult(result); err != nil {
+		return AnalysisResult{}, err
+	}
+	return result, nil
+}
+
+func normalizeSensitiveDataObserved(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return text, nil
+	}
+	var observed bool
+	if err := json.Unmarshal(raw, &observed); err == nil {
+		if observed {
+			return "observed", nil
+		}
+		return "none", nil
+	}
+	var items []string
+	if err := json.Unmarshal(raw, &items); err == nil {
+		return strings.Join(items, ", "), nil
+	}
+	var values []json.RawMessage
+	if err := json.Unmarshal(raw, &values); err == nil {
+		parts := make([]string, 0, len(values))
+		for _, value := range values {
+			parts = append(parts, strings.TrimSpace(string(value)))
+		}
+		return strings.Join(parts, ", "), nil
+	}
+	return "", fmt.Errorf("analysis response sensitive_data_observed has unsupported JSON type: %s", raw)
 }
 
 func validAnalysisRisk(level RiskLevel) bool {
