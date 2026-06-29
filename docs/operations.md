@@ -23,18 +23,32 @@ Raw stdin logging is best-effort in the forwarding path. A log write failure is 
 
 ## Analyzer Queue
 
-The analyzer is disabled unless `[analysis].enabled = true` and the configured API key environment variable is present.
+The proxy and analyzer are separate processes.
+
+- `charon` accepts SSH, writes raw stdin logs, extracts static command facts, and inserts rows into `analysis_jobs`.
+- `charon-analyzer` claims durable jobs from SQLite, calls the OpenAI-compatible provider, writes sidecars, and persists results.
+
+The proxy never calls the model provider and never drops a completed session because the analyzer is slow or unavailable. If analyzer workers are down, jobs stay in SQLite until workers start again.
+
+`charon-analyzer` exits unless `[analysis].enabled = true` and the configured API key environment variable is present.
 
 Default queue settings are intentionally conservative:
 
 - `workers = 1`
-- `queue_size = 32`
-- `queue_full_policy = "drop_and_log"`
 - `backpressure_log_interval = "30s"`
 
-If the queue is full when a session finishes, Charon records `analysis_skipped_queue_full` in `analyzer_events`. If the queue remains full on a monitoring tick, it records `analysis_backpressure` with `{"recommendation":"increase_workers"}`.
+Jobs are persisted in the `analysis_jobs` table. Workers claim one ready job at a time with an indexed update-and-return lease. A job is claimable when it is queued, when a failed job reaches `next_run_at`, or when a running job's `locked_until` lease expires. Failures retry with bounded backoff until `max_attempts`, then move to `dead`.
 
-Increase `workers` when sustained backpressure is expected and the provider rate limit allows it. Increase `queue_size` when bursts are common but average throughput is fine.
+SQLite runs with WAL mode for file-backed stores and a `busy_timeout` so multiple analyzer processes can share the same durable queue. SQLite still has one writer at a time, so increase workers deliberately and watch backlog telemetry instead of blindly cranking the knob.
+
+Workers record `analysis_backlog` and `analysis_backlog_growing` in `analyzer_events`. A growing event includes `{"recommendation":"spin_up_another_worker"}`. Increase `workers`, scale analyzer containers, or add provider capacity when the ready-job count grows faster than it drains.
+
+In Docker Compose, the analyzer sidecar declares `scale: ${CHARON_ANALYZER_SCALE:-1}`. Run more analyzer processes with either:
+
+```bash
+CHARON_ANALYZER_SCALE=5 docker compose --profile analysis up --build
+docker compose --profile analysis up --scale analyzer=5
+```
 
 Successful session analysis updates `session_summaries` and the session `risk_level`/`confidence` fields. Successful requester investigations update `requester_investigations.summary_json`. Sidecar files are still written for easy operator inspection.
 
@@ -62,7 +76,7 @@ The screener receives the current session commands and static rule findings. The
 
 The example investigator slug comes from OpenRouter benchmark data checked on 2026-06-28, where `openai/gpt-5.5-20260423` ranked among the strongest intelligence and agentic options. Treat model IDs as deploy-time config; OpenAI-compatible providers change catalogs faster than proxy code should change.
 
-Some analyzer options are intentionally strict. `provider` must be `openai_compatible`, `queue_full_policy` must be `drop_and_log`, `redact` must remain true, and the current `run_on` values must match the supported screener/investigator flow. Unsupported values fail startup validation instead of being silently ignored.
+Some analyzer options are intentionally strict. `provider` must be `openai_compatible`, `redact` must remain true, and the current `run_on` values must match the supported screener/investigator flow. Unsupported values fail startup validation instead of being silently ignored.
 
 ## Requester Correlation
 
@@ -77,13 +91,22 @@ The investigator runs when a requester graph has more than one summary in the lo
 
 ## Useful SQLite Checks
 
-Inspect backpressure:
+Inspect backlog telemetry:
 
 ```sql
-select created_at, event, queue_depth, queue_size, workers, payload_json
+select created_at, event, queue_depth, workers, payload_json
 from analyzer_events
 order by created_at desc
 limit 20;
+```
+
+Inspect queued and leased jobs:
+
+```sql
+select status, count(*) as jobs, min(created_at) as oldest
+from analysis_jobs
+group by status
+order by status;
 ```
 
 Inspect a requester graph by username:
@@ -94,3 +117,30 @@ from sessions
 where username = 'alice'
 order by started_at desc;
 ```
+
+## Benchmarks And Profiles
+
+Benchmarks are real integration paths, not mocks. The proxy benchmarks use in-process SSH client/server handshakes and real forwarded channels. The queue benchmark uses SQLite and the same sqlc queries as production.
+
+Queue claim scaling:
+
+```bash
+go test ./internal/analyzer -run '^$' -bench BenchmarkJobQueueClaimScaling -benchmem
+```
+
+Proxy connection and throughput benchmarks:
+
+```bash
+go test ./internal/proxy -run '^$' -bench BenchmarkProxy -benchtime=1x -benchmem
+```
+
+Generate local profiles without committing them:
+
+```bash
+go test ./internal/proxy -run '^$' -bench BenchmarkProxyUploadThroughput -benchtime=5x -cpuprofile /private/tmp/charon-proxy.cpu -memprofile /private/tmp/charon-proxy.mem
+go test ./internal/analyzer -run '^$' -bench BenchmarkJobQueueClaimScaling/workers_32 -benchtime=200x -cpuprofile /private/tmp/charon-queue.cpu -memprofile /private/tmp/charon-queue.mem
+go tool pprof -top /private/tmp/charon-proxy.cpu
+go tool pprof -top /private/tmp/charon-queue.cpu
+```
+
+On macOS or small CI runners, persistent-connection ceilings are often capped by file descriptors, ephemeral ports, and loopback behavior before proxy code. Use `-benchtime=1x` for connection-ceiling runs and read the reported `connections` metric.
