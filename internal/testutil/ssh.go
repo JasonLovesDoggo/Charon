@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func NewSigner(t *testing.T) ssh.Signer {
+func NewSigner(t testing.TB) ssh.Signer {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -24,7 +24,7 @@ func NewSigner(t *testing.T) ssh.Signer {
 	return signer
 }
 
-func WritePrivateKey(t *testing.T, dir string, name string) (ssh.Signer, string) {
+func WritePrivateKey(t testing.TB, dir string, name string) (ssh.Signer, string) {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
