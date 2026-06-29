@@ -1,13 +1,18 @@
 package analyzer
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
+	"time"
+
+	openroutersdk "github.com/OpenRouterTeam/go-sdk"
+	"github.com/OpenRouterTeam/go-sdk/models/components"
+	"github.com/OpenRouterTeam/go-sdk/models/operations"
+	"github.com/OpenRouterTeam/go-sdk/optionalnullable"
+	"github.com/OpenRouterTeam/go-sdk/retry"
 )
 
 type Client interface {
@@ -45,58 +50,28 @@ type AnalysisResult struct {
 	Findings              []Finding `json:"findings"`
 }
 
-type OpenAICompatible struct {
-	HTTPClient *http.Client
-	BaseURL    string
-	APIKey     string
+type OpenRouter struct {
+	BaseURL string
+	APIKey  string
+	Timeout time.Duration
 }
 
-func (c OpenAICompatible) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisResult, error) {
+func (c OpenRouter) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisResult, error) {
 	if req.Model == "" {
 		return AnalysisResult{}, errors.New("analysis model is required")
 	}
-	body, err := json.Marshal(chatRequest{
-		Model:           req.Model,
-		ReasoningEffort: req.ReasoningEffort,
-		Messages: []chatMessage{
-			{Role: "system", Content: systemPrompt},
-			{Role: "user", Content: userPrompt(req)},
-		},
-		ResponseFormat: map[string]string{"type": "json_object"},
-	})
+	client := c.client()
+	chatReq := chatRequest(req)
+	resp, err := client.Chat.Send(ctx, chatReq, nil)
+	if err != nil {
+		return AnalysisResult{}, fmt.Errorf("openrouter chat completion: %w", err)
+	}
+	content, err := chatContent(resp)
 	if err != nil {
 		return AnalysisResult{}, err
-	}
-	baseURL := strings.TrimRight(c.BaseURL, "/")
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return AnalysisResult{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if c.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-	client := c.HTTPClient
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return AnalysisResult{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return AnalysisResult{}, fmt.Errorf("analysis request failed: %s", resp.Status)
-	}
-	var out chatResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return AnalysisResult{}, err
-	}
-	if len(out.Choices) == 0 {
-		return AnalysisResult{}, errors.New("analysis response has no choices")
 	}
 	var result AnalysisResult
-	if err := json.Unmarshal([]byte(out.Choices[0].Message.Content), &result); err != nil {
+	if err := json.Unmarshal([]byte(content), &result); err != nil {
 		return AnalysisResult{}, err
 	}
 	if err := validateAnalysisResult(result); err != nil {
@@ -105,22 +80,63 @@ func (c OpenAICompatible) Analyze(ctx context.Context, req AnalysisRequest) (Ana
 	return result, nil
 }
 
-type chatRequest struct {
-	ResponseFormat  map[string]string `json:"response_format"`
-	Model           string            `json:"model"`
-	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
-	Messages        []chatMessage     `json:"messages"`
+func (c OpenRouter) client() *openroutersdk.OpenRouter {
+	baseURL := strings.TrimRight(c.BaseURL, "/")
+	opts := []openroutersdk.SDKOption{
+		openroutersdk.WithRetryConfig(retry.Config{Strategy: "none"}),
+	}
+	if baseURL != "" {
+		opts = append(opts, openroutersdk.WithServerURL(baseURL))
+	}
+	if c.APIKey != "" {
+		opts = append(opts, openroutersdk.WithSecurity(c.APIKey))
+	}
+	if c.Timeout > 0 {
+		opts = append(opts, openroutersdk.WithTimeout(c.Timeout))
+	}
+	return openroutersdk.New(opts...)
 }
 
-type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+func chatRequest(req AnalysisRequest) components.ChatRequest {
+	responseFormat := components.CreateResponseFormatJSONObject(components.FormatJSONObjectConfig{
+		Type: components.FormatJSONObjectConfigTypeJSONObject,
+	})
+	chatReq := components.ChatRequest{
+		Model: openroutersdk.String(req.Model),
+		Messages: []components.ChatMessages{
+			components.CreateChatMessagesSystem(components.ChatSystemMessage{
+				Role:    components.ChatSystemMessageRoleSystem,
+				Content: components.CreateChatSystemMessageContentStr(systemPrompt),
+			}),
+			components.CreateChatMessagesUser(components.ChatUserMessage{
+				Role:    components.ChatUserMessageRoleUser,
+				Content: components.CreateChatUserMessageContentStr(userPrompt(req)),
+			}),
+		},
+		ResponseFormat: &responseFormat,
+	}
+	if req.ReasoningEffort != "" {
+		effort := components.ChatRequestReasoningEffort(req.ReasoningEffort)
+		chatReq.ReasoningEffort = optionalnullable.From(&effort)
+	}
+	return chatReq
 }
 
-type chatResponse struct {
-	Choices []struct {
-		Message chatMessage `json:"message"`
-	} `json:"choices"`
+func chatContent(resp *operations.SendChatCompletionRequestResponse) (string, error) {
+	if resp == nil || resp.ChatResult == nil {
+		return "", errors.New("analysis response has no chat result")
+	}
+	if len(resp.ChatResult.Choices) == 0 {
+		return "", errors.New("analysis response has no choices")
+	}
+	content, ok := resp.ChatResult.Choices[0].Message.Content.Get()
+	if !ok || content == nil {
+		return "", errors.New("analysis response choice has no content")
+	}
+	if content.Str == nil {
+		return "", errors.New("analysis response content is not text")
+	}
+	return *content.Str, nil
 }
 
 const systemPrompt = `You assess SSH session command risk. Return only valid JSON with exactly these top-level keys: summary, risk_level, confidence, sensitive_data_observed, findings. risk_level must be one of none, low, medium, high, critical. confidence must be one of low, medium, high. findings must be an array of objects with rule_name, command, risk_level, categories, attack_techniques, and evidence. Preserve security-relevant facts for cross-session correlation.`

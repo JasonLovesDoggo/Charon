@@ -26,7 +26,7 @@ Raw stdin logging is best-effort in the forwarding path. A log write failure is 
 The proxy and analyzer are separate processes.
 
 - `charon` accepts SSH, writes raw stdin logs, extracts static command facts, and inserts rows into `analysis_jobs`.
-- `charon-analyzer` claims durable jobs from SQLite, calls the OpenAI-compatible provider, writes sidecars, and persists results.
+- `charon-analyzer` claims durable jobs from SQLite, calls OpenRouter through its typed Go SDK, writes sidecars, and persists results.
 
 The proxy never calls the model provider and never drops a completed session because the analyzer is slow or unavailable. If analyzer workers are down, jobs stay in SQLite until workers start again.
 
@@ -54,10 +54,11 @@ Successful session analysis updates `session_summaries` and the session `risk_le
 
 ## Model Flow
 
-Charon uses an OpenAI-compatible chat completions API. The default endpoint is OpenRouter:
+Charon uses OpenRouter's typed Go SDK for chat completions:
 
 ```toml
 [analysis]
+provider = "openrouter"
 base_url = "https://openrouter.ai/api/v1"
 api_key_env = "CHARON_ANALYZER_API_KEY"
 
@@ -74,9 +75,9 @@ run_on = "high_risk_or_clustered"
 
 The screener receives the current session commands and static rule findings. The investigator receives redacted session summaries and facts from the requester graph, not raw transcripts.
 
-The example investigator slug comes from OpenRouter benchmark data checked on 2026-06-28, where `openai/gpt-5.5-20260423` ranked among the strongest intelligence and agentic options. Treat model IDs as deploy-time config; OpenAI-compatible providers change catalogs faster than proxy code should change.
+The example investigator slug comes from OpenRouter benchmark data checked on 2026-06-28, where `openai/gpt-5.5-20260423` ranked among the strongest intelligence and agentic options. Treat model IDs as deploy-time config; OpenRouter changes catalogs faster than proxy code should change.
 
-Some analyzer options are intentionally strict. `provider` must be `openai_compatible`, `redact` must remain true, and the current `run_on` values must match the supported screener/investigator flow. Unsupported values fail startup validation instead of being silently ignored.
+Some analyzer options are intentionally strict. `provider` must be `openrouter`, `redact` must remain true, and the current `run_on` values must match the supported screener/investigator flow. Unsupported values fail startup validation instead of being silently ignored.
 
 ## Requester Correlation
 

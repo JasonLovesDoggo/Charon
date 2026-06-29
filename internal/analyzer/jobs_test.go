@@ -62,7 +62,7 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	}
 	worker := Worker{
 		Queue:    queue,
-		Client:   OpenAICompatible{BaseURL: server.URL},
+		Client:   OpenRouter{BaseURL: server.URL},
 		Logger:   StoreLogger{Store: st},
 		Sink:     StoreSink{Store: st},
 		WorkerID: "worker-1",
@@ -109,7 +109,7 @@ func TestWorkerFailsJobOnProviderError(t *testing.T) {
 	}
 	worker := Worker{
 		Queue:    queue,
-		Client:   OpenAICompatible{BaseURL: server.URL},
+		Client:   OpenRouter{BaseURL: server.URL},
 		Logger:   StoreLogger{Store: st},
 		WorkerID: "worker-1",
 	}
@@ -124,7 +124,7 @@ func TestWorkerFailsJobOnProviderError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(error sidecar) error = %v", err)
 	}
-	if !strings.Contains(string(body), "502 Bad Gateway") {
+	if !strings.Contains(string(body), "Status 502") {
 		t.Fatalf("error sidecar = %s", body)
 	}
 	row, err := st.ClaimAnalysisJob(ctx, store.ClaimAnalysisJobParams{
