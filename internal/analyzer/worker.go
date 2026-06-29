@@ -18,6 +18,7 @@ type Worker struct {
 	PollInterval       time.Duration
 	LeaseDuration      time.Duration
 	BacklogLogInterval time.Duration
+	WorkerCount        int
 }
 
 func (w Worker) Run(ctx context.Context) error {
@@ -116,7 +117,7 @@ func (w Worker) logBacklog(ctx context.Context, lastReady int64) int64 {
 	w.logEvent(ctx, Event{
 		Event:      event,
 		QueueDepth: int(ready),
-		Workers:    1,
+		Workers:    w.workerCount(),
 		PayloadJSON: jsonPayload(map[string]any{
 			"oldest_ready_at": stats.OldestReadyAt,
 			"recommendation":  "spin_up_another_worker",
@@ -150,4 +151,11 @@ func (w Worker) workerID() string {
 		host = "unknown"
 	}
 	return host
+}
+
+func (w Worker) workerCount() int {
+	if w.WorkerCount > 0 {
+		return w.WorkerCount
+	}
+	return 1
 }
