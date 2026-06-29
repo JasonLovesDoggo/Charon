@@ -28,6 +28,7 @@ services:
 
   analyzer:
     profiles: ["analysis"]
+    scale: ${CHARON_ANALYZER_SCALE:-1}
     build:
       context: .
       dockerfile: Dockerfile
