@@ -99,7 +99,7 @@ func chatRequest(req AnalysisRequest) components.ChatRequest {
 		Type: components.FormatJSONObjectConfigTypeJSONObject,
 	})
 	chatReq := components.ChatRequest{
-		Model: openroutersdk.String(req.Model),
+		Model: new(req.Model),
 		Messages: []components.ChatMessages{
 			components.CreateChatMessagesSystem(components.ChatSystemMessage{
 				Role:    components.ChatSystemMessageRoleSystem,

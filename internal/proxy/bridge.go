@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -190,7 +191,7 @@ func (l *sessionInputLog) Disable() {
 }
 
 func rejectChannel(ch ssh.NewChannel, err error) {
-	if openErr, ok := err.(*ssh.OpenChannelError); ok {
+	if openErr, ok := errors.AsType[*ssh.OpenChannelError](err); ok {
 		ch.Reject(openErr.Reason, openErr.Message)
 		return
 	}
