@@ -19,7 +19,7 @@ func (s StoreSink) SaveAnalysisResult(ctx context.Context, req AnalysisRequest, 
 	if err != nil {
 		return err
 	}
-	if req.Scope == "requester_investigation" {
+	if req.Scope == ScopeRequesterInvestigation {
 		return s.Store.UpdateRequesterInvestigationSummary(ctx, store.UpdateRequesterInvestigationSummaryParams{
 			SummaryJson: string(body),
 			ID:          req.SessionID,

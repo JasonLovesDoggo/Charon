@@ -66,3 +66,27 @@ create table if not exists analyzer_events (
 );
 
 create index if not exists analyzer_events_created_idx on analyzer_events(created_at);
+
+create table if not exists analysis_jobs (
+  id text primary key,
+  scope text not null,
+  session_id text not null,
+  request_json text not null,
+  status text not null,
+  attempts integer not null default 0,
+  max_attempts integer not null,
+  next_run_at text not null,
+  locked_by text,
+  locked_until text,
+  last_error text,
+  created_at text not null,
+  updated_at text not null,
+  completed_at text,
+  check(status in ('queued', 'running', 'failed', 'dead', 'succeeded'))
+);
+
+create index if not exists analysis_jobs_ready_idx
+on analysis_jobs(status, next_run_at, created_at);
+
+create index if not exists analysis_jobs_locked_idx
+on analysis_jobs(status, locked_until);

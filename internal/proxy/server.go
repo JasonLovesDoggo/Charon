@@ -27,13 +27,12 @@ type Server struct {
 	hostSigner    ssh.Signer
 	authenticator *Authenticator
 	store         *store.Store
-	analyzer      *analyzer.Queue
 	logger        *slog.Logger
 	rules         []analyzer.Rule
 	cfg           config.Config
 }
 
-func NewServer(cfg config.Config, st *store.Store, queue *analyzer.Queue, logger *slog.Logger) (*Server, error) {
+func NewServer(cfg config.Config, st *store.Store, logger *slog.Logger) (*Server, error) {
 	authenticator, err := NewAuthenticator(cfg.Users)
 	if err != nil {
 		return nil, err
@@ -54,7 +53,6 @@ func NewServer(cfg config.Config, st *store.Store, queue *analyzer.Queue, logger
 		authenticator: authenticator,
 		hostSigner:    hostSigner,
 		store:         st,
-		analyzer:      queue,
 		rules:         rules,
 		logger:        logger,
 	}, nil
@@ -166,7 +164,9 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 
 	waitForEitherConnection(clientConn, upstreamConn)
 	_ = sessionLog.Close()
-	s.finalizeSession(ctx, state, time.Now().UTC())
+	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	s.finalizeSession(finalizeCtx, state, time.Now().UTC())
 }
 
 type sshWaitCloser interface {
@@ -240,23 +240,25 @@ func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedA
 	}
 	s.persistSessionFacts(ctx, state, endedAt, commands, findings, risk, commandLogPath)
 	s.enqueueRequesterInvestigation(ctx, state, endedAt, risk)
-	if s.analyzer != nil && s.cfg.Analysis.Enabled {
-		s.analyzer.Enqueue(ctx, analyzer.AnalysisRequest{
+	if s.store != nil && s.cfg.Analysis.Enabled {
+		if err := s.enqueueAnalysisJob(ctx, analyzer.AnalysisRequest{
 			SessionID:            state.id,
 			Username:             state.username,
 			PublicKeyFingerprint: state.publicKeyFingerprint,
-			Scope:                "session",
+			Scope:                analyzer.ScopeSession,
 			Commands:             limitStringsBytes(commandTexts, s.cfg.Analysis.MaxTranscriptBytes),
 			RuleFindings:         findings,
 			Model:                s.cfg.Analysis.Screener.Model,
 			ReasoningEffort:      s.cfg.Analysis.Screener.ReasoningEffort,
 			SummaryPath:          sidecarPath(state.rawLogPath, "llm.summary.json"),
-		})
+		}); err != nil {
+			s.logger.Error("enqueue analysis job failed", "session", state.id, "err", err)
+		}
 	}
 }
 
 func (s *Server) enqueueRequesterInvestigation(ctx context.Context, state sessionState, endedAt time.Time, risk analyzer.RiskLevel) {
-	if s.store == nil || s.analyzer == nil || !s.cfg.Analysis.Enabled || !s.cfg.Correlation.Enabled {
+	if s.store == nil || !s.cfg.Analysis.Enabled || !s.cfg.Correlation.Enabled {
 		return
 	}
 	lookback, err := s.cfg.Correlation.LookbackDuration()
@@ -302,7 +304,7 @@ func (s *Server) enqueueRequesterInvestigation(ctx context.Context, state sessio
 		SourceSessionIdsJson:     findingsJSON(sourceIDs),
 		SummaryJson: findingsJSON(map[string]any{
 			"status":               "queued",
-			"scope":                "requester_investigation",
+			"scope":                analyzer.ScopeRequesterInvestigation,
 			"trigger_session_id":   state.id,
 			"source_session_count": len(sourceIDs),
 		}),
@@ -311,16 +313,22 @@ func (s *Server) enqueueRequesterInvestigation(ctx context.Context, state sessio
 	if insertErr != nil {
 		s.logger.Error("insert requester investigation failed", "session", state.id, "err", insertErr)
 	}
-	s.analyzer.Enqueue(ctx, analyzer.AnalysisRequest{
+	if err := s.enqueueAnalysisJob(ctx, analyzer.AnalysisRequest{
 		SessionID:            investigationID,
 		Username:             state.username,
 		PublicKeyFingerprint: state.publicKeyFingerprint,
-		Scope:                "requester_investigation",
+		Scope:                analyzer.ScopeRequesterInvestigation,
 		SessionSummaries:     inputs,
 		Model:                s.cfg.Analysis.Investigator.Model,
 		ReasoningEffort:      s.cfg.Analysis.Investigator.ReasoningEffort,
 		SummaryPath:          sidecarPath(state.rawLogPath, "requester.llm.summary.json"),
-	})
+	}); err != nil {
+		s.logger.Error("enqueue requester analysis job failed", "session", state.id, "err", err)
+	}
+}
+
+func (s *Server) enqueueAnalysisJob(ctx context.Context, req analyzer.AnalysisRequest) error {
+	return analyzer.JobQueue{Store: s.store}.Enqueue(ctx, req)
 }
 
 func shouldInvestigateRequester(risk analyzer.RiskLevel, summaryCount int, threshold string) bool {

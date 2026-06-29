@@ -117,3 +117,68 @@ insert into analyzer_events (
 select * from analyzer_events
 order by created_at desc, id desc
 limit ?;
+
+-- name: InsertAnalysisJob :exec
+insert into analysis_jobs (
+  id, scope, session_id, request_json, status, attempts, max_attempts,
+  next_run_at, locked_by, locked_until, last_error, created_at, updated_at, completed_at
+) values (
+  ?, ?, ?, ?, 'queued', 0, ?, ?, null, null, null, ?, ?, null
+);
+
+-- name: ClaimAnalysisJob :one
+update analysis_jobs
+set
+  status = 'running',
+  attempts = attempts + 1,
+  locked_by = sqlc.arg(worker_id),
+  locked_until = sqlc.arg(locked_until),
+  updated_at = sqlc.arg(updated_at)
+where id = (
+  select id
+  from analysis_jobs
+  where (
+    status = 'queued'
+    and analysis_jobs.next_run_at <= sqlc.arg(claim_now)
+  ) or (
+    status = 'failed'
+    and analysis_jobs.next_run_at <= sqlc.arg(claim_now)
+    and attempts < max_attempts
+  ) or (
+    status = 'running'
+    and locked_until <= sqlc.arg(claim_now)
+  )
+  order by analysis_jobs.next_run_at, created_at
+  limit 1
+)
+returning *;
+
+-- name: CompleteAnalysisJob :exec
+update analysis_jobs
+set
+  status = 'succeeded',
+  locked_by = null,
+  locked_until = null,
+  last_error = null,
+  completed_at = ?,
+  updated_at = ?
+where id = ?;
+
+-- name: FailAnalysisJob :exec
+update analysis_jobs
+set
+  status = case when attempts >= max_attempts then 'dead' else 'failed' end,
+  locked_by = null,
+  locked_until = null,
+  last_error = ?,
+  next_run_at = ?,
+  updated_at = ?
+where id = ?;
+
+-- name: GetAnalysisBacklogStats :one
+select
+  count(*) as ready_count,
+  cast(coalesce(min(created_at), '') as text) as oldest_ready_at
+from analysis_jobs
+where status in ('queued', 'failed')
+  and next_run_at <= ?;
