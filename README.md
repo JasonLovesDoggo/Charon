@@ -42,7 +42,7 @@ Mounts:
 
 The Compose lab generates throwaway host keys inside Docker volumes. Real deployments should mount their own proxy host key and upstream `known_hosts` file.
 
-Use [examples/charon.analysis.toml](/Users/json/Projects/personal/Charon/examples/charon.analysis.toml) as a starting point for OpenRouter-backed analyzer deployments.
+Use [examples/charon.analysis.toml](/Users/json/Projects/personal/Charon/examples/charon.analysis.toml) as a starting point for OpenAI-compatible analyzer deployments.
 
 To run the analyzer sidecar in the lab:
 
@@ -65,7 +65,7 @@ Main sections:
 - `[upstream]`: upstream host, port, username, auth, and host-key verification.
 - `[[users]]`: proxy users with password, bcrypt password hash, inline public keys, or authorized key files.
 - `[forwarding]`: TCP, agent, and X11 forwarding toggles.
-- `[analysis]`: optional OpenRouter analyzer sidecar, worker count, backlog logging, and models.
+- `[analysis]`: optional OpenAI-compatible analyzer sidecar, worker count, backlog logging, and models.
 - `[correlation]`: cross-session lookback settings.
 
 Public-key authentication is preferred. Password auth is supported, and a password fallback after a rejected configured public key is denied.
@@ -82,7 +82,7 @@ Every SSH connection gets a raw stdin log file under:
 
 The session index is SQLite with sqlc-generated query code. Cross-session correlation joins by both `username` and `public_key_fingerprint`, then unions matches into one requester graph.
 
-The proxy process does not call LLM providers. Static rules run when a session ends, then the proxy inserts durable jobs into SQLite. Separate `charon-analyzer` processes claim those jobs, send redacted summaries through the typed OpenRouter Go SDK, write `.llm.summary.json` sidecars, and persist results back into SQLite.
+The proxy process does not call LLM providers. Static rules run when a session ends, then the proxy inserts durable jobs into SQLite. Separate `charon-analyzer` processes claim those jobs, send redacted summaries to the configured OpenAI-compatible endpoint, write `.llm.summary.json` sidecars, and persist results back into SQLite.
 
 See [docs/operations.md](/Users/json/Projects/personal/Charon/docs/operations.md) for analyzer worker tuning, backlog events, and requester-correlation behavior.
 

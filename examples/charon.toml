@@ -24,7 +24,7 @@ x11 = false
 
 [analysis]
 enabled = false
-provider = "openrouter"
+provider = "openai_compatible"
 base_url = "https://openrouter.ai/api/v1"
 api_key_env = "CHARON_ANALYZER_API_KEY"
 timeout = "30s"
