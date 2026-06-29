@@ -9,9 +9,14 @@ import (
 )
 
 type Querier interface {
+	ClaimAnalysisJob(ctx context.Context, arg ClaimAnalysisJobParams) (AnalysisJob, error)
+	CompleteAnalysisJob(ctx context.Context, arg CompleteAnalysisJobParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	EndSession(ctx context.Context, arg EndSessionParams) error
+	FailAnalysisJob(ctx context.Context, arg FailAnalysisJobParams) error
+	GetAnalysisBacklogStats(ctx context.Context, nextRunAt string) (GetAnalysisBacklogStatsRow, error)
 	GetSession(ctx context.Context, id string) (Session, error)
+	InsertAnalysisJob(ctx context.Context, arg InsertAnalysisJobParams) error
 	InsertAnalyzerEvent(ctx context.Context, arg InsertAnalyzerEventParams) error
 	InsertCommand(ctx context.Context, arg InsertCommandParams) error
 	InsertRequesterInvestigation(ctx context.Context, arg InsertRequesterInvestigationParams) error

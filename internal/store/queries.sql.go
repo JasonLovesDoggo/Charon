@@ -10,6 +10,91 @@ import (
 	"database/sql"
 )
 
+const claimAnalysisJob = `-- name: ClaimAnalysisJob :one
+update analysis_jobs
+set
+  status = 'running',
+  attempts = attempts + 1,
+  locked_by = ?1,
+  locked_until = ?2,
+  updated_at = ?3
+where id = (
+  select id
+  from analysis_jobs
+  where (
+    status = 'queued'
+    and analysis_jobs.next_run_at <= ?4
+  ) or (
+    status = 'failed'
+    and analysis_jobs.next_run_at <= ?4
+    and attempts < max_attempts
+  ) or (
+    status = 'running'
+    and locked_until <= ?4
+  )
+  order by analysis_jobs.next_run_at, created_at
+  limit 1
+)
+returning id, scope, session_id, request_json, status, attempts, max_attempts, next_run_at, locked_by, locked_until, last_error, created_at, updated_at, completed_at
+`
+
+type ClaimAnalysisJobParams struct {
+	WorkerID    sql.NullString `json:"worker_id"`
+	LockedUntil sql.NullString `json:"locked_until"`
+	UpdatedAt   string         `json:"updated_at"`
+	ClaimNow    string         `json:"claim_now"`
+}
+
+func (q *Queries) ClaimAnalysisJob(ctx context.Context, arg ClaimAnalysisJobParams) (AnalysisJob, error) {
+	row := q.queryRow(ctx, q.claimAnalysisJobStmt, claimAnalysisJob,
+		arg.WorkerID,
+		arg.LockedUntil,
+		arg.UpdatedAt,
+		arg.ClaimNow,
+	)
+	var i AnalysisJob
+	err := row.Scan(
+		&i.ID,
+		&i.Scope,
+		&i.SessionID,
+		&i.RequestJson,
+		&i.Status,
+		&i.Attempts,
+		&i.MaxAttempts,
+		&i.NextRunAt,
+		&i.LockedBy,
+		&i.LockedUntil,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+	)
+	return i, err
+}
+
+const completeAnalysisJob = `-- name: CompleteAnalysisJob :exec
+update analysis_jobs
+set
+  status = 'succeeded',
+  locked_by = null,
+  locked_until = null,
+  last_error = null,
+  completed_at = ?,
+  updated_at = ?
+where id = ?
+`
+
+type CompleteAnalysisJobParams struct {
+	CompletedAt sql.NullString `json:"completed_at"`
+	UpdatedAt   string         `json:"updated_at"`
+	ID          string         `json:"id"`
+}
+
+func (q *Queries) CompleteAnalysisJob(ctx context.Context, arg CompleteAnalysisJobParams) error {
+	_, err := q.exec(ctx, q.completeAnalysisJobStmt, completeAnalysisJob, arg.CompletedAt, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const createSession = `-- name: CreateSession :exec
 insert into sessions (
   id, username, auth_method, public_key_fingerprint, remote_addr, upstream_addr,
@@ -75,6 +160,56 @@ func (q *Queries) EndSession(ctx context.Context, arg EndSessionParams) error {
 	return err
 }
 
+const failAnalysisJob = `-- name: FailAnalysisJob :exec
+update analysis_jobs
+set
+  status = case when attempts >= max_attempts then 'dead' else 'failed' end,
+  locked_by = null,
+  locked_until = null,
+  last_error = ?,
+  next_run_at = ?,
+  updated_at = ?
+where id = ?
+`
+
+type FailAnalysisJobParams struct {
+	LastError sql.NullString `json:"last_error"`
+	NextRunAt string         `json:"next_run_at"`
+	UpdatedAt string         `json:"updated_at"`
+	ID        string         `json:"id"`
+}
+
+func (q *Queries) FailAnalysisJob(ctx context.Context, arg FailAnalysisJobParams) error {
+	_, err := q.exec(ctx, q.failAnalysisJobStmt, failAnalysisJob,
+		arg.LastError,
+		arg.NextRunAt,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const getAnalysisBacklogStats = `-- name: GetAnalysisBacklogStats :one
+select
+  count(*) as ready_count,
+  cast(coalesce(min(created_at), '') as text) as oldest_ready_at
+from analysis_jobs
+where status in ('queued', 'failed')
+  and next_run_at <= ?
+`
+
+type GetAnalysisBacklogStatsRow struct {
+	ReadyCount    int64  `json:"ready_count"`
+	OldestReadyAt string `json:"oldest_ready_at"`
+}
+
+func (q *Queries) GetAnalysisBacklogStats(ctx context.Context, nextRunAt string) (GetAnalysisBacklogStatsRow, error) {
+	row := q.queryRow(ctx, q.getAnalysisBacklogStatsStmt, getAnalysisBacklogStats, nextRunAt)
+	var i GetAnalysisBacklogStatsRow
+	err := row.Scan(&i.ReadyCount, &i.OldestReadyAt)
+	return i, err
+}
+
 const getSession = `-- name: GetSession :one
 select id, username, auth_method, public_key_fingerprint, remote_addr, upstream_addr, started_at, ended_at, raw_log_path, command_log_path, summary_path, risk_level, confidence from sessions
 where id = ?
@@ -99,6 +234,40 @@ func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
 		&i.Confidence,
 	)
 	return i, err
+}
+
+const insertAnalysisJob = `-- name: InsertAnalysisJob :exec
+insert into analysis_jobs (
+  id, scope, session_id, request_json, status, attempts, max_attempts,
+  next_run_at, locked_by, locked_until, last_error, created_at, updated_at, completed_at
+) values (
+  ?, ?, ?, ?, 'queued', 0, ?, ?, null, null, null, ?, ?, null
+)
+`
+
+type InsertAnalysisJobParams struct {
+	ID          string `json:"id"`
+	Scope       string `json:"scope"`
+	SessionID   string `json:"session_id"`
+	RequestJson string `json:"request_json"`
+	MaxAttempts int64  `json:"max_attempts"`
+	NextRunAt   string `json:"next_run_at"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+func (q *Queries) InsertAnalysisJob(ctx context.Context, arg InsertAnalysisJobParams) error {
+	_, err := q.exec(ctx, q.insertAnalysisJobStmt, insertAnalysisJob,
+		arg.ID,
+		arg.Scope,
+		arg.SessionID,
+		arg.RequestJson,
+		arg.MaxAttempts,
+		arg.NextRunAt,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	return err
 }
 
 const insertAnalyzerEvent = `-- name: InsertAnalyzerEvent :exec

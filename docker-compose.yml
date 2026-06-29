@@ -27,6 +27,22 @@ services:
       - ${CHARON_DATA:-./data}:/var/lib/charon
       - proxy-keys:/etc/charon/keys
 
+  analyzer:
+    profiles: ["analysis"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["/usr/local/bin/charon-analyzer"]
+    command: ["-config", "/etc/charon/charon.toml"]
+    depends_on:
+      - proxy
+    environment:
+      CHARON_ANALYZER_API_KEY: ${CHARON_ANALYZER_API_KEY:-}
+    volumes:
+      - ${CHARON_CONFIG:-./examples/charon.toml}:/etc/charon/charon.toml:ro
+      - ${CHARON_LOGS:-./logs}:/var/log/charon/sessions
+      - ${CHARON_DATA:-./data}:/var/lib/charon
+
 volumes:
   upstream-ssh:
   proxy-keys:

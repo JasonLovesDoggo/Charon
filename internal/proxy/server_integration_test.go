@@ -44,7 +44,7 @@ func TestServerProxiesExecAndLogsCommand(t *testing.T) {
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
 	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
 
-	server, err := NewServer(cfg, st, nil, nil)
+	server, err := NewServer(cfg, st, nil)
 	if err != nil {
 		t.Fatalf("NewServer() error = %v", err)
 	}
@@ -131,7 +131,7 @@ func TestServerForwardsPTYAndWindowChange(t *testing.T) {
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
 	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
 
-	server, err := NewServer(cfg, st, nil, nil)
+	server, err := NewServer(cfg, st, nil)
 	if err != nil {
 		t.Fatalf("NewServer() error = %v", err)
 	}
@@ -215,7 +215,7 @@ func TestServerClosesClientWhenUpstreamDies(t *testing.T) {
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
 	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
 
-	server, err := NewServer(cfg, st, nil, nil)
+	server, err := NewServer(cfg, st, nil)
 	if err != nil {
 		t.Fatalf("NewServer() error = %v", err)
 	}

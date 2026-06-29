@@ -61,10 +61,8 @@ type AnalysisConfig struct {
 	BaseURL                 string              `toml:"base_url"`
 	APIKeyEnv               string              `toml:"api_key_env"`
 	Timeout                 string              `toml:"timeout"`
-	QueueFullPolicy         string              `toml:"queue_full_policy"`
 	BackpressureLogInterval string              `toml:"backpressure_log_interval"`
 	StaticRules             []StaticRuleConfig  `toml:"static_rules"`
-	QueueSize               int                 `toml:"queue_size"`
 	MaxTranscriptBytes      int64               `toml:"max_transcript_bytes"`
 	Workers                 int                 `toml:"workers"`
 	Redact                  bool                `toml:"redact"`
@@ -133,8 +131,6 @@ func Defaults() Config {
 			APIKeyEnv:               "CHARON_ANALYZER_API_KEY",
 			Timeout:                 "30s",
 			Workers:                 1,
-			QueueSize:               32,
-			QueueFullPolicy:         "drop_and_log",
 			BackpressureLogInterval: "30s",
 			MaxTranscriptBytes:      200000,
 			Redact:                  true,
@@ -214,14 +210,8 @@ func (c Config) Validate() error {
 	if c.Analysis.Workers < 1 {
 		errs = append(errs, errors.New("analysis.workers must be at least 1"))
 	}
-	if c.Analysis.QueueSize < 1 {
-		errs = append(errs, errors.New("analysis.queue_size must be at least 1"))
-	}
 	if c.Analysis.Provider != "openai_compatible" {
 		errs = append(errs, fmt.Errorf("analysis.provider %q is invalid", c.Analysis.Provider))
-	}
-	if c.Analysis.QueueFullPolicy != "drop_and_log" {
-		errs = append(errs, fmt.Errorf("analysis.queue_full_policy %q is invalid", c.Analysis.QueueFullPolicy))
 	}
 	if c.Analysis.MaxTranscriptBytes < 1 {
 		errs = append(errs, errors.New("analysis.max_transcript_bytes must be at least 1"))

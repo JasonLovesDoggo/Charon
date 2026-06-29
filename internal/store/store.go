@@ -29,6 +29,10 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if _, err := db.ExecContext(ctx, "pragma busy_timeout = 5000"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if path != ":memory:" {
 		if _, err := db.ExecContext(ctx, "pragma journal_mode = wal"); err != nil {
 			db.Close()

@@ -8,6 +8,23 @@ import (
 	"database/sql"
 )
 
+type AnalysisJob struct {
+	ID          string         `json:"id"`
+	Scope       string         `json:"scope"`
+	SessionID   string         `json:"session_id"`
+	RequestJson string         `json:"request_json"`
+	Status      string         `json:"status"`
+	Attempts    int64          `json:"attempts"`
+	MaxAttempts int64          `json:"max_attempts"`
+	NextRunAt   string         `json:"next_run_at"`
+	LockedBy    sql.NullString `json:"locked_by"`
+	LockedUntil sql.NullString `json:"locked_until"`
+	LastError   sql.NullString `json:"last_error"`
+	CreatedAt   string         `json:"created_at"`
+	UpdatedAt   string         `json:"updated_at"`
+	CompletedAt sql.NullString `json:"completed_at"`
+}
+
 type AnalyzerEvent struct {
 	ID          int64          `json:"id"`
 	SessionID   sql.NullString `json:"session_id"`

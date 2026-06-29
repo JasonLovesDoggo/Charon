@@ -3,11 +3,7 @@ package proxy
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,28 +108,6 @@ func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 		}
 	}
 
-	requests := make(chan capturedChatRequest, 1)
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body capturedChatRequest
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Fatalf("Decode() error = %v", err)
-		}
-		requests <- body
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"summary\":\"clustered activity\",\"risk_level\":\"medium\",\"confidence\":\"high\",\"sensitive_data_observed\":\"none\",\"findings\":[]}"}}]}`))
-	}))
-	defer httpServer.Close()
-
-	queue := analyzer.NewQueue(
-		analyzer.OpenAICompatible{BaseURL: httpServer.URL},
-		analyzer.StoreLogger{Store: st},
-		1,
-		4,
-		time.Hour,
-	)
-	queue.Start(ctx)
-	defer queue.Stop()
-
 	cfg := config.Defaults()
 	cfg.Analysis.Enabled = true
 	cfg.Analysis.Investigator.Model = "openai/gpt-5.5-20260423"
@@ -142,10 +116,9 @@ func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 	cfg.Correlation.MaxSessionsPerRequester = 10
 	rawLogPath := filepath.Join(t.TempDir(), "s2.stdin.raw")
 	server := &Server{
-		cfg:      cfg,
-		store:    st,
-		analyzer: queue,
-		logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		cfg:    cfg,
+		store:  st,
+		logger: slog.Default(),
 	}
 	server.enqueueRequesterInvestigation(ctx, sessionState{
 		id:                   "s2",
@@ -154,20 +127,25 @@ func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 		rawLogPath:           rawLogPath,
 	}, time.Date(2026, 6, 28, 17, 2, 0, 0, time.UTC), analyzer.RiskLow)
 
-	var request capturedChatRequest
-	select {
-	case request = <-requests:
-	case <-time.After(5 * time.Second):
-		t.Fatal("investigator request was not sent")
+	job, ok, err := analyzer.JobQueue{Store: st}.Claim(ctx, "test-worker", time.Minute)
+	if err != nil {
+		t.Fatalf("Claim() error = %v", err)
 	}
+	if !ok {
+		t.Fatal("Claim() ok = false")
+	}
+	request := job.Request
 	if request.Model != "openai/gpt-5.5-20260423" {
 		t.Fatalf("Model = %q", request.Model)
 	}
-	prompt := request.Messages[1].Content
-	for _, want := range []string{"requester_investigation", "created staging directory", "downloaded installer", "SHA256:key-a"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("prompt missing %q: %s", want, prompt)
-		}
+	if request.Scope != analyzer.ScopeRequesterInvestigation {
+		t.Fatalf("Scope = %q", request.Scope)
+	}
+	if len(request.SessionSummaries) != 2 {
+		t.Fatalf("SessionSummaries = %#v", request.SessionSummaries)
+	}
+	if request.SessionSummaries[0].PublicKeyFingerprint != "SHA256:key-a" {
+		t.Fatalf("SessionSummaries[0] = %#v", request.SessionSummaries[0])
 	}
 
 	var count int
@@ -205,14 +183,6 @@ func TestWriteCommandSidecarRedactsFindingCommands(t *testing.T) {
 	if strings.Contains(string(body), "rule-secret") {
 		t.Fatalf("sidecar leaked secret: %s", body)
 	}
-}
-
-type capturedChatRequest struct {
-	Model    string `json:"model"`
-	Messages []struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
-	} `json:"messages"`
 }
 
 func insertCorrelationSession(t *testing.T, ctx context.Context, st *store.Store, id string, username string, fingerprint string, startedAt string) {
