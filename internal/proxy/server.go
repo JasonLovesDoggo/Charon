@@ -2,9 +2,7 @@ package proxy
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"charon/internal/config"
 	"charon/internal/store"
 
+	"github.com/cespare/xxhash/v2"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -476,8 +476,7 @@ func sidecarPath(rawPath string, suffix string) string {
 }
 
 func commandHash(command string) string {
-	sum := sha256.Sum256([]byte(command))
-	return hex.EncodeToString(sum[:])
+	return strconv.FormatUint(xxhash.Sum64String(command), 16)
 }
 
 func categoriesForFindings(findings []analyzer.Finding) []string {
