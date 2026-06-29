@@ -334,6 +334,69 @@ func TestServerFinalizesSessionWhenUpstreamUnreachable(t *testing.T) {
 	}
 }
 
+func TestServeCancelStopsAcceptButFinalizesActiveSession(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	upstream := startExecUpstream(t)
+	defer upstream.close()
+	dir := t.TempDir()
+	_, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer st.Close()
+
+	host, port := splitHostPort(t, upstream.addr)
+	cfg := config.Defaults()
+	cfg.Listen.Address = "127.0.0.1:0"
+	cfg.Listen.HostKeyPath = proxyHostKeyPath
+	cfg.Logs.Directory = dir
+	cfg.Database.Path = ":memory:"
+	cfg.Upstream.Host = host
+	cfg.Upstream.Port = port
+	cfg.Upstream.Username = "demo"
+	cfg.Upstream.Password = "demo"
+	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
+	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+
+	server, err := NewServer(cfg, st, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- server.Serve(ctx, listener)
+	}()
+
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+		User:            "alice",
+		Auth:            []ssh.AuthMethod{ssh.Password("alice")},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ssh.Dial(proxy) error = %v", err)
+	}
+	waitForStartedSession(t, context.Background(), st)
+	cancel()
+	client.Close()
+	waitForStoredSession(t, context.Background(), st)
+
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve() error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve() did not stop")
+	}
+}
+
 type execUpstream struct {
 	hostKey ssh.Signer
 	events  chan string
@@ -507,6 +570,29 @@ func waitForStoredSession(t *testing.T, ctx context.Context, st *store.Store) st
 		select {
 		case <-deadline:
 			t.Fatal("session was not finalized")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func waitForStartedSession(t *testing.T, ctx context.Context, st *store.Store) store.Session {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		sessions, err := st.ListSessionsByUsername(ctx, store.ListSessionsByUsernameParams{
+			Username:  "alice",
+			StartedAt: "2026-01-01T00:00:00Z",
+			Limit:     10,
+		})
+		if err != nil && err != sql.ErrNoRows {
+			t.Fatalf("ListSessionsByUsername() error = %v", err)
+		}
+		if len(sessions) > 0 {
+			return sessions[0]
+		}
+		select {
+		case <-deadline:
+			t.Fatal("session was not created")
 		case <-time.After(10 * time.Millisecond):
 		}
 	}

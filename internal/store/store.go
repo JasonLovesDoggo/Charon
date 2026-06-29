@@ -19,12 +19,18 @@ type Store struct {
 	*Queries
 }
 
+const sqliteBusyTimeoutMS = 5000
+
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("pragma busy_timeout = %d", sqliteBusyTimeoutMS)); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if _, err := db.ExecContext(ctx, "pragma foreign_keys = on"); err != nil {
 		db.Close()
 		return nil, err

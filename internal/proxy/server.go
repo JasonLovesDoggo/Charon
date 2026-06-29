@@ -70,6 +70,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	defer listener.Close()
 
+	sessionCtx := context.WithoutCancel(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	go func() {
@@ -86,7 +87,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 			return err
 		}
 		wg.Go(func() {
-			s.handleTCPConn(ctx, conn)
+			s.handleTCPConn(sessionCtx, conn)
 		})
 	}
 }
