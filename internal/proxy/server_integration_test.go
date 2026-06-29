@@ -267,7 +267,7 @@ type execUpstream struct {
 	addr    string
 }
 
-func startClosingUpstream(t *testing.T) execUpstream {
+func startClosingUpstream(t testing.TB) execUpstream {
 	t.Helper()
 	hostKey := testutil.NewSigner(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -300,7 +300,7 @@ func startClosingUpstream(t *testing.T) execUpstream {
 	}
 }
 
-func startExecUpstream(t *testing.T) execUpstream {
+func startExecUpstream(t testing.TB) execUpstream {
 	t.Helper()
 	hostKey := testutil.NewSigner(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -333,7 +333,7 @@ func startExecUpstream(t *testing.T) execUpstream {
 	}
 }
 
-func handleExecUpstreamConn(t *testing.T, conn net.Conn, hostKey ssh.Signer, events chan<- string) {
+func handleExecUpstreamConn(t testing.TB, conn net.Conn, hostKey ssh.Signer, events chan<- string) {
 	t.Helper()
 	serverConfig := &ssh.ServerConfig{
 		PasswordCallback: func(meta ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
@@ -364,7 +364,7 @@ func handleExecUpstreamConn(t *testing.T, conn net.Conn, hostKey ssh.Signer, eve
 	}
 }
 
-func handleClosingUpstreamConn(t *testing.T, conn net.Conn, hostKey ssh.Signer) {
+func handleClosingUpstreamConn(t testing.TB, conn net.Conn, hostKey ssh.Signer) {
 	t.Helper()
 	serverConfig := &ssh.ServerConfig{
 		PasswordCallback: func(meta ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
@@ -453,7 +453,7 @@ func collectEvents(t *testing.T, events <-chan string, want int) map[string]bool
 	return seen
 }
 
-func splitHostPort(t *testing.T, addr string) (string, int) {
+func splitHostPort(t testing.TB, addr string) (string, int) {
 	t.Helper()
 	host, portText, err := net.SplitHostPort(addr)
 	if err != nil {
