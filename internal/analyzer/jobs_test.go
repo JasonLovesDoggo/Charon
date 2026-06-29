@@ -81,7 +81,7 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSession() error = %v", err)
 	}
-	if session.RiskLevel.String != string(RiskLow) || session.Confidence.String != "high" {
+	if session.RiskLevel.String != RiskLow.String() || session.Confidence.String != "high" {
 		t.Fatalf("session analysis = risk %#v confidence %#v", session.RiskLevel, session.Confidence)
 	}
 	events, err := st.ListAnalyzerEvents(ctx, 10)

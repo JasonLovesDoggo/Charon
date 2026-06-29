@@ -48,7 +48,7 @@ func (s StoreSink) SaveAnalysisResult(ctx context.Context, req AnalysisRequest, 
 		return err
 	}
 	return s.Store.UpdateSessionAnalysis(ctx, store.UpdateSessionAnalysisParams{
-		RiskLevel:  sql.NullString{String: string(result.RiskLevel), Valid: result.RiskLevel != ""},
+		RiskLevel:  sql.NullString{String: result.RiskLevel.String(), Valid: result.RiskLevel.Valid()},
 		Confidence: sql.NullString{String: result.Confidence, Valid: result.Confidence != ""},
 		ID:         req.SessionID,
 	})

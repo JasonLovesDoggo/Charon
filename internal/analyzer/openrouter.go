@@ -173,7 +173,7 @@ func validateAnalysisResult(result AnalysisResult) error {
 	if result.Summary == "" {
 		return errors.New("analysis response summary is required")
 	}
-	if !validAnalysisRisk(result.RiskLevel) {
+	if !result.RiskLevel.Valid() {
 		return fmt.Errorf("analysis response risk_level %q is invalid", result.RiskLevel)
 	}
 	switch result.Confidence {
@@ -240,13 +240,4 @@ func normalizeSensitiveDataObserved(raw json.RawMessage) (string, error) {
 		return strings.Join(parts, ", "), nil
 	}
 	return "", fmt.Errorf("analysis response sensitive_data_observed has unsupported JSON type: %s", raw)
-}
-
-func validAnalysisRisk(level RiskLevel) bool {
-	switch level {
-	case RiskNone, RiskLow, RiskMedium, RiskHigh, RiskCritical:
-		return true
-	default:
-		return false
-	}
 }
