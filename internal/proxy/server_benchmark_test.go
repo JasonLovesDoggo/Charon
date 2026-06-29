@@ -75,7 +75,7 @@ func BenchmarkProxyUploadThroughput(b *testing.B) {
 			b.Fatalf("NewSession() error = %v", err)
 		}
 		session.Stdin = bytes.NewReader(payload)
-		if output, err := session.CombinedOutput("sink"); err != nil {
+		if output, err := session.CombinedOutput(fmt.Sprintf("sink:%d", len(payload))); err != nil {
 			b.Fatalf("CombinedOutput(sink) error = %v output=%q", err, output)
 		}
 	}
@@ -275,8 +275,11 @@ func handleThroughputRequests(channel ssh.Channel, requests <-chan *ssh.Request,
 		ssh.Unmarshal(req.Payload, &exec)
 		req.Reply(true, nil)
 		switch {
-		case exec.Command == "sink":
-			_, _ = io.Copy(io.Discard, channel)
+		case strings.HasPrefix(exec.Command, "sink:"):
+			size, err := strconv.Atoi(strings.TrimPrefix(exec.Command, "sink:"))
+			if err == nil {
+				_, _ = io.CopyN(io.Discard, channel, int64(size))
+			}
 		case strings.HasPrefix(exec.Command, "source:"):
 			size, err := strconv.Atoi(strings.TrimPrefix(exec.Command, "source:"))
 			if err == nil {
