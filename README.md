@@ -7,6 +7,7 @@ Charon is a Go SSH proxy that terminates client SSH, authenticates proxy users, 
 ```bash
 go test ./...
 go build ./cmd/charon
+go build ./cmd/charon-analyzer
 ./charon -config examples/charon.toml
 ```
 
@@ -43,6 +44,16 @@ The Compose lab generates throwaway host keys inside Docker volumes. Real deploy
 
 Use [examples/charon.analysis.toml](/Users/json/Projects/personal/Charon/examples/charon.analysis.toml) as a starting point for OpenAI-compatible analyzer deployments.
 
+To run the analyzer sidecar in the lab:
+
+```bash
+CHARON_CONFIG=./examples/charon.analysis.toml \
+CHARON_ANALYZER_API_KEY=... \
+docker compose --profile analysis up --build
+```
+
+The analyzer service defaults to one container through `CHARON_ANALYZER_SCALE=1`. Raise it, or use `docker compose --profile analysis up --scale analyzer=5`, when the durable queue grows faster than workers drain it.
+
 ## Configuration
 
 Main sections:
@@ -54,7 +65,7 @@ Main sections:
 - `[upstream]`: upstream host, port, username, auth, and host-key verification.
 - `[[users]]`: proxy users with password, bcrypt password hash, inline public keys, or authorized key files.
 - `[forwarding]`: TCP, agent, and X11 forwarding toggles.
-- `[analysis]`: optional OpenAI-compatible analyzer, queue size, worker count, backpressure logging, and models.
+- `[analysis]`: optional OpenAI-compatible analyzer sidecar, worker count, backlog logging, and models.
 - `[correlation]`: cross-session lookback settings.
 
 Public-key authentication is preferred. Password auth is supported, and a password fallback after a rejected configured public key is denied.
@@ -71,9 +82,9 @@ Every SSH connection gets a raw stdin log file under:
 
 The session index is SQLite with sqlc-generated query code. Cross-session correlation joins by both `username` and `public_key_fingerprint`, then unions matches into one requester graph.
 
-The analyzer is optional and disabled by default. Static rules run first. If enabled, a bounded worker queue sends redacted summaries to an OpenAI-compatible API, logs backpressure, and writes `.llm.summary.json` sidecars.
+The proxy process does not call LLM providers. Static rules run when a session ends, then the proxy inserts durable jobs into SQLite. Separate `charon-analyzer` processes claim those jobs, send redacted summaries to any OpenAI-compatible API, write `.llm.summary.json` sidecars, and persist results back into SQLite.
 
-See [docs/operations.md](/Users/json/Projects/personal/Charon/docs/operations.md) for analyzer worker tuning, backpressure events, and requester-correlation behavior.
+See [docs/operations.md](/Users/json/Projects/personal/Charon/docs/operations.md) for analyzer worker tuning, backlog events, and requester-correlation behavior.
 
 ## Tests
 
@@ -84,8 +95,15 @@ Tests avoid SSH mocks. Coverage includes:
 - raw log file permissions
 - command extraction
 - SQLite migrations and requester graph queries
-- analyzer queue events and sidecar writes
+- durable analyzer queue events and sidecar writes
 - in-process full proxy exec and PTY resize forwarding
+
+Benchmarks cover queue claim scaling, persistent SSH connection capacity, and proxied upload/download throughput:
+
+```bash
+go test ./internal/analyzer -run '^$' -bench BenchmarkJobQueueClaimScaling -benchmem
+go test ./internal/proxy -run '^$' -bench BenchmarkProxy -benchtime=1x -benchmem
+```
 
 Docker/OpenSSH manual E2E:
 

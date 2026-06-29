@@ -839,7 +839,7 @@
             <div class="card"><div class="metric">Budget screener</div><h3>qwen/qwen3.5-flash</h3><p>Lowest-cost Qwen option from the catalog check. Use when volume dominates quality.</p></div>
             <div class="card"><div class="metric">Critical investigator</div><h3>GPT-5.5 Pro</h3><p>Reserved for rare high-impact or regulated investigations. Good engineering is knowing when not to spend it.</p></div>
             <div class="card"><div class="metric">Local endpoint</div><h3>Ollama</h3><p>Same adapter, local base URL. Useful when transcripts cannot leave the machine.</p><div class="tag-row"><span class="tag good">OpenAI-compatible</span><span class="tag warn">quality varies</span></div></div>
-            <div class="card"><div class="metric">Operations</div><h3>Worker pool starts at 1</h3><p>Configure worker count and queue size. Log queue depth, oldest job age, drops, failures, and <code>increase_workers</code> recommendations to the analyzer log.</p></div>
+            <div class="card"><div class="metric">Operations</div><h3>Sidecars start at 1</h3><p>Persist jobs in SQLite, let analyzer sidecars claim leases, and log growing backlog with a <code>spin_up_another_worker</code> recommendation.</p></div>
           </div>
 
           <div class="table-wrap" style="margin-top: 16px;">
