@@ -21,6 +21,26 @@ Raw logs are sensitive. Treat the log directory like production secrets.
 
 Raw stdin logging is best-effort in the forwarding path. A log write failure is recorded through normal service logging but does not stop SSH forwarding. When a session channel switches to a subsystem such as SFTP, Charon disables stdin teeing for that channel so binary subsystem traffic is not analyzed as shell commands.
 
+## Zero-Downtime Restarts
+
+Charon can inherit an already-bound TCP listener from a native supervisor:
+
+```bash
+CHARON_LISTENER_FD=3 charon -config /etc/charon/charon.toml
+```
+
+When `CHARON_LISTENER_FD` is set, Charon opens that descriptor with `os.NewFile` and `net.FileListener` instead of binding `[listen].address`. When it is unset, normal `listen.address` binding is unchanged.
+
+Supported deployment patterns:
+
+- Native supervisors that pass the listener through an `exec.Cmd.ExtraFiles`-style inherited fd.
+- systemd socket activation, or an equivalent socket-activation wrapper that exposes the inherited listener fd as `CHARON_LISTENER_FD`.
+- A fronting TCP proxy or load balancer that sends new connections to the new Charon process while the old process drains existing SSH sessions.
+
+Docker Compose does not support Charon listener fd handoff. A Compose service recreate does not pass listener file descriptors to the replacement container, and fixed host-port replacement cannot hand off already-accepted SSH sockets. Compose is still useful for the local lab, but not for native zero-downtime listener handoff.
+
+The SQLite store enables WAL and a `busy_timeout` so overlapping old/new proxy or analyzer processes wait briefly for write locks instead of failing immediately during a drain.
+
 ## Analyzer Queue
 
 The analyzer is disabled unless `[analysis].enabled = true` and the configured API key environment variable is present.

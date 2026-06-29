@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestStoreCreatesAndReadsSession(t *testing.T) {
@@ -115,6 +117,77 @@ func TestStorePersistsAnalyzerEvents(t *testing.T) {
 	}
 	if event.PayloadJson != `{"recommendation":"increase_workers"}` {
 		t.Fatalf("PayloadJson = %q", event.PayloadJson)
+	}
+}
+
+func TestStoreSetsBusyTimeout(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, ctx)
+	defer st.Close()
+
+	var got int
+	if err := st.DB.QueryRowContext(ctx, "pragma busy_timeout").Scan(&got); err != nil {
+		t.Fatalf("query busy_timeout error = %v", err)
+	}
+	if got != sqliteBusyTimeoutMS {
+		t.Fatalf("busy_timeout = %d, want %d", got, sqliteBusyTimeoutMS)
+	}
+}
+
+func TestStoreBusyTimeoutWaitsForOverlappingWriters(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "charon.db")
+	first, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open(first) error = %v", err)
+	}
+	defer first.Close()
+	second, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open(second) error = %v", err)
+	}
+	defer second.Close()
+
+	tx, err := first.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("BeginTx() error = %v", err)
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `insert into sessions (
+		id, username, auth_method, upstream_addr, started_at, raw_log_path
+	) values (
+		?, ?, ?, ?, ?, ?
+	)`, "locked", "alice", "publickey", "upstream:22", "2026-06-28T17:00:00Z", "/logs/locked")
+	if err != nil {
+		t.Fatalf("insert locked session error = %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- second.CreateSession(ctx, CreateSessionParams{
+			ID:           "waited",
+			Username:     "bob",
+			AuthMethod:   "publickey",
+			UpstreamAddr: "upstream:22",
+			StartedAt:    "2026-06-28T17:01:00Z",
+			RawLogPath:   "/logs/waited",
+		})
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("second writer finished before lock release: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("Commit() error = %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("second writer error after lock release = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second writer did not finish after lock release")
 	}
 }
 
