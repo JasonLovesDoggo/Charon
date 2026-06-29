@@ -1,0 +1,161 @@
+package analyzer
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"time"
+)
+
+type Worker struct {
+	Queue              JobQueue
+	Client             Client
+	Logger             EventLogger
+	Sink               ResultSink
+	Log                *slog.Logger
+	Now                func() time.Time
+	WorkerID           string
+	PollInterval       time.Duration
+	LeaseDuration      time.Duration
+	BacklogLogInterval time.Duration
+	WorkerCount        int
+}
+
+func (w Worker) Run(ctx context.Context) error {
+	if w.PollInterval <= 0 {
+		w.PollInterval = time.Second
+	}
+	if w.BacklogLogInterval <= 0 {
+		w.BacklogLogInterval = 30 * time.Second
+	}
+	ticker := time.NewTicker(w.PollInterval)
+	defer ticker.Stop()
+	backlogTicker := time.NewTicker(w.BacklogLogInterval)
+	defer backlogTicker.Stop()
+	var lastReady int64
+	for {
+		select {
+		case <-backlogTicker.C:
+			lastReady = w.logBacklog(ctx, lastReady)
+		default:
+		}
+		ran, err := w.RunOnce(ctx)
+		if err != nil {
+			w.log("analysis worker failed", "err", err)
+		}
+		if ran {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		case <-backlogTicker.C:
+			lastReady = w.logBacklog(ctx, lastReady)
+		}
+	}
+}
+
+func (w Worker) RunOnce(ctx context.Context) (bool, error) {
+	job, ok, err := w.Queue.Claim(ctx, w.workerID(), w.LeaseDuration)
+	if err != nil || !ok {
+		return false, err
+	}
+	result, err := w.Client.Analyze(ctx, job.Request)
+	if err != nil {
+		if job.Request.SummaryPath != "" {
+			writeAtomic(job.Request.SummaryPath+".error.json", []byte(jsonPayload(map[string]string{"error": err.Error()})+"\n"))
+		}
+		_ = w.Queue.Fail(ctx, job, err)
+		w.logEvent(ctx, Event{
+			SessionID:   job.Request.SessionID,
+			Event:       "analysis_failed",
+			PayloadJSON: jsonPayload(map[string]string{"error": err.Error()}),
+		})
+		return true, nil
+	}
+	if job.Request.SummaryPath != "" {
+		writeAtomic(job.Request.SummaryPath, []byte(jsonPayload(result)+"\n"))
+	}
+	if w.Sink != nil {
+		if err := w.Sink.SaveAnalysisResult(ctx, job.Request, result); err != nil {
+			_ = w.Queue.Fail(ctx, job, err)
+			w.logEvent(ctx, Event{
+				SessionID:   job.Request.SessionID,
+				Event:       "analysis_result_persist_failed",
+				PayloadJSON: jsonPayload(map[string]string{"error": err.Error()}),
+			})
+			return true, nil
+		}
+	}
+	if err := w.Queue.Complete(ctx, job.Row.ID); err != nil {
+		return true, err
+	}
+	w.logEvent(ctx, Event{
+		SessionID:   job.Request.SessionID,
+		Event:       "analysis_completed",
+		PayloadJSON: jsonPayload(result),
+	})
+	return true, nil
+}
+
+func (w Worker) logBacklog(ctx context.Context, lastReady int64) int64 {
+	now := utcNow(w.Now)
+	stats, err := w.Queue.Store.GetAnalysisBacklogStats(ctx, now)
+	if err != nil {
+		w.log("analysis backlog stats failed", "err", err)
+		return lastReady
+	}
+	ready := stats.ReadyCount
+	if ready == 0 {
+		return 0
+	}
+	event := "analysis_backlog"
+	if ready > lastReady {
+		event = "analysis_backlog_growing"
+	}
+	w.logEvent(ctx, Event{
+		Event:      event,
+		QueueDepth: int(ready),
+		Workers:    w.workerCount(),
+		PayloadJSON: jsonPayload(map[string]any{
+			"oldest_ready_at": stats.OldestReadyAt,
+			"recommendation":  "spin_up_another_worker",
+		}),
+	})
+	return ready
+}
+
+func (w Worker) logEvent(ctx context.Context, event Event) {
+	if w.Logger == nil {
+		return
+	}
+	event.CreatedAt = utcNow(w.Now)
+	_ = w.Logger.LogAnalyzerEvent(ctx, event)
+}
+
+func (w Worker) log(msg string, args ...any) {
+	logger := w.Log
+	if logger == nil {
+		logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	}
+	logger.Error(msg, args...)
+}
+
+func (w Worker) workerID() string {
+	if w.WorkerID != "" {
+		return w.WorkerID
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		host = "unknown"
+	}
+	return host
+}
+
+func (w Worker) workerCount() int {
+	if w.WorkerCount > 0 {
+		return w.WorkerCount
+	}
+	return 1
+}

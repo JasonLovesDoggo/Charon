@@ -1,7 +1,10 @@
 package analyzer
 
 import (
+	"encoding/json"
+	"fmt"
 	"regexp"
+	"strings"
 
 	"charon/internal/config"
 )
@@ -32,6 +35,37 @@ type Finding struct {
 	Evidence         string    `json:"evidence"`
 	Categories       []string  `json:"categories"`
 	AttackTechniques []string  `json:"attack_techniques"`
+}
+
+func (f *Finding) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		RuleName         string          `json:"rule_name"`
+		Command          string          `json:"command"`
+		RiskLevel        RiskLevel       `json:"risk_level"`
+		Evidence         string          `json:"evidence"`
+		Categories       json.RawMessage `json:"categories"`
+		AttackTechniques json.RawMessage `json:"attack_techniques"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	categories, err := stringListFromJSON(raw.Categories)
+	if err != nil {
+		return fmt.Errorf("decode finding categories: %w", err)
+	}
+	techniques, err := stringListFromJSON(raw.AttackTechniques)
+	if err != nil {
+		return fmt.Errorf("decode finding attack_techniques: %w", err)
+	}
+	*f = Finding{
+		RuleName:         raw.RuleName,
+		Command:          raw.Command,
+		RiskLevel:        raw.RiskLevel,
+		Evidence:         raw.Evidence,
+		Categories:       categories,
+		AttackTechniques: techniques,
+	}
+	return nil
 }
 
 func CompileRules(cfg []config.StaticRuleConfig) ([]Rule, error) {
@@ -86,6 +120,36 @@ func RedactFindings(findings []Finding) []Finding {
 		out = append(out, finding)
 	}
 	return out
+}
+
+func stringListFromJSON(raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var items []string
+	if err := json.Unmarshal(raw, &items); err == nil {
+		return items, nil
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return nil, nil
+		}
+		return []string{text}, nil
+	}
+	var values []json.RawMessage
+	if err := json.Unmarshal(raw, &values); err == nil {
+		items = make([]string, 0, len(values))
+		for _, value := range values {
+			item := strings.TrimSpace(string(value))
+			if item != "" {
+				items = append(items, item)
+			}
+		}
+		return items, nil
+	}
+	return nil, fmt.Errorf("unsupported JSON type: %s", raw)
 }
 
 func MaxRisk(findings []Finding) RiskLevel {

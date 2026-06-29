@@ -2,9 +2,7 @@ package proxy
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"charon/internal/config"
 	"charon/internal/store"
 
+	"github.com/cespare/xxhash/v2"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -27,13 +27,12 @@ type Server struct {
 	hostSigner    ssh.Signer
 	authenticator *Authenticator
 	store         *store.Store
-	analyzer      *analyzer.Queue
 	logger        *slog.Logger
 	rules         []analyzer.Rule
 	cfg           config.Config
 }
 
-func NewServer(cfg config.Config, st *store.Store, queue *analyzer.Queue, logger *slog.Logger) (*Server, error) {
+func NewServer(cfg config.Config, st *store.Store, logger *slog.Logger) (*Server, error) {
 	authenticator, err := NewAuthenticator(cfg.Users)
 	if err != nil {
 		return nil, err
@@ -54,7 +53,6 @@ func NewServer(cfg config.Config, st *store.Store, queue *analyzer.Queue, logger
 		authenticator: authenticator,
 		hostSigner:    hostSigner,
 		store:         st,
-		analyzer:      queue,
 		rules:         rules,
 		logger:        logger,
 	}, nil
@@ -167,7 +165,9 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 
 	waitForEitherConnection(clientConn, upstreamConn)
 	_ = sessionLog.Close()
-	s.finalizeSession(ctx, state, time.Now().UTC())
+	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	s.finalizeSession(finalizeCtx, state, time.Now().UTC())
 }
 
 type sshWaitCloser interface {
@@ -229,35 +229,35 @@ func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedA
 		return
 	}
 	commands := commandlog.ExtractCommands(raw)
-	commandTexts := make([]string, 0, len(commands))
-	for _, command := range commands {
-		commandTexts = append(commandTexts, command.Text)
-	}
+	commandTexts := rawCommandTexts(commands)
 	findings := analyzer.ApplyRules(s.rules, commandTexts)
+	commandFacts, redactedCommands, redactedFindings := prepareCommandFacts(commands, findings)
 	risk := analyzer.MaxRisk(findings)
-	commandLogPath, err := writeCommandSidecar(state.rawLogPath, commands, findings)
+	commandLogPath, err := writeCommandSidecar(state.rawLogPath, commandFacts)
 	if err != nil {
 		s.logger.Error("write command sidecar failed", "session", state.id, "err", err)
 	}
-	s.persistSessionFacts(ctx, state, endedAt, commands, findings, risk, commandLogPath)
+	s.persistSessionFacts(ctx, state, endedAt, commandFacts, redactedCommands, redactedFindings, risk, commandLogPath)
 	s.enqueueRequesterInvestigation(ctx, state, endedAt, risk)
-	if s.analyzer != nil && s.cfg.Analysis.Enabled {
-		s.analyzer.Enqueue(ctx, analyzer.AnalysisRequest{
+	if s.store != nil && s.cfg.Analysis.Enabled {
+		if err := s.enqueueAnalysisJob(ctx, analyzer.AnalysisRequest{
 			SessionID:            state.id,
 			Username:             state.username,
 			PublicKeyFingerprint: state.publicKeyFingerprint,
-			Scope:                "session",
-			Commands:             limitStringsBytes(commandTexts, s.cfg.Analysis.MaxTranscriptBytes),
-			RuleFindings:         findings,
+			Scope:                analyzer.ScopeSession,
+			Commands:             limitStringsBytes(redactedCommands, s.cfg.Analysis.MaxTranscriptBytes),
+			RuleFindings:         redactedFindings,
 			Model:                s.cfg.Analysis.Screener.Model,
 			ReasoningEffort:      s.cfg.Analysis.Screener.ReasoningEffort,
 			SummaryPath:          sidecarPath(state.rawLogPath, "llm.summary.json"),
-		})
+		}); err != nil {
+			s.logger.Error("enqueue analysis job failed", "session", state.id, "err", err)
+		}
 	}
 }
 
 func (s *Server) enqueueRequesterInvestigation(ctx context.Context, state sessionState, endedAt time.Time, risk analyzer.RiskLevel) {
-	if s.store == nil || s.analyzer == nil || !s.cfg.Analysis.Enabled || !s.cfg.Correlation.Enabled {
+	if s.store == nil || !s.cfg.Analysis.Enabled || !s.cfg.Correlation.Enabled {
 		return
 	}
 	lookback, err := s.cfg.Correlation.LookbackDuration()
@@ -303,7 +303,7 @@ func (s *Server) enqueueRequesterInvestigation(ctx context.Context, state sessio
 		SourceSessionIdsJson:     findingsJSON(sourceIDs),
 		SummaryJson: findingsJSON(map[string]any{
 			"status":               "queued",
-			"scope":                "requester_investigation",
+			"scope":                analyzer.ScopeRequesterInvestigation,
 			"trigger_session_id":   state.id,
 			"source_session_count": len(sourceIDs),
 		}),
@@ -312,16 +312,22 @@ func (s *Server) enqueueRequesterInvestigation(ctx context.Context, state sessio
 	if insertErr != nil {
 		s.logger.Error("insert requester investigation failed", "session", state.id, "err", insertErr)
 	}
-	s.analyzer.Enqueue(ctx, analyzer.AnalysisRequest{
+	if err := s.enqueueAnalysisJob(ctx, analyzer.AnalysisRequest{
 		SessionID:            investigationID,
 		Username:             state.username,
 		PublicKeyFingerprint: state.publicKeyFingerprint,
-		Scope:                "requester_investigation",
+		Scope:                analyzer.ScopeRequesterInvestigation,
 		SessionSummaries:     inputs,
 		Model:                s.cfg.Analysis.Investigator.Model,
 		ReasoningEffort:      s.cfg.Analysis.Investigator.ReasoningEffort,
 		SummaryPath:          sidecarPath(state.rawLogPath, "requester.llm.summary.json"),
-	})
+	}); err != nil {
+		s.logger.Error("enqueue requester analysis job failed", "session", state.id, "err", err)
+	}
+}
+
+func (s *Server) enqueueAnalysisJob(ctx context.Context, req analyzer.AnalysisRequest) error {
+	return analyzer.JobQueue{Store: s.store}.Enqueue(ctx, req)
 }
 
 func shouldInvestigateRequester(risk analyzer.RiskLevel, summaryCount int, threshold string) bool {
@@ -334,7 +340,7 @@ func shouldInvestigateRequester(risk analyzer.RiskLevel, summaryCount int, thres
 	return riskWeight(risk) >= riskWeight(analyzer.RiskLevel(threshold))
 }
 
-func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, endedAt time.Time, commands []commandlog.Command, findings []analyzer.Finding, risk analyzer.RiskLevel, commandLogPath string) {
+func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, endedAt time.Time, commands []commandFact, redactedCommands []string, redactedFindings []analyzer.Finding, risk analyzer.RiskLevel, commandLogPath string) {
 	if s.store == nil {
 		return
 	}
@@ -342,20 +348,19 @@ func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, en
 		err := s.store.InsertCommand(ctx, store.InsertCommandParams{
 			SessionID:            state.id,
 			Ordinal:              int64(command.Ordinal),
-			CommandRedacted:      analyzer.Redact(command.Text),
-			CommandHash:          commandHash(command.Text),
+			CommandRedacted:      command.Redacted,
+			CommandHash:          command.Hash,
 			StartedAt:            nullableString(state.startedAt.Format(time.RFC3339Nano)),
-			RuleRiskLevel:        nullableString(string(riskForCommand(command.Text, findings))),
-			CategoriesJson:       findingsJSON(categoriesForCommand(command.Text, findings)),
-			AttackTechniquesJson: findingsJSON(techniquesForCommand(command.Text, findings)),
-			EvidenceJson:         findingsJSON(evidenceForCommand(command.Text, findings)),
+			RuleRiskLevel:        nullableString(string(command.Risk)),
+			CategoriesJson:       findingsJSON(command.Categories),
+			AttackTechniquesJson: findingsJSON(command.AttackTechniques),
+			EvidenceJson:         findingsJSON(command.Evidence),
 		})
 		if err != nil {
 			s.logger.Error("insert command failed", "session", state.id, "err", err)
 		}
 	}
 	summaryPath := sidecarPath(state.rawLogPath, "summary.json")
-	redactedFindings := analyzer.RedactFindings(findings)
 	summaryJSON := findingsJSON(map[string]any{
 		"summary":       "static analysis completed",
 		"risk_level":    risk,
@@ -363,7 +368,7 @@ func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, en
 		"findings":      redactedFindings,
 	})
 	factsJSON := findingsJSON(map[string]any{
-		"commands": commandTexts(commands),
+		"commands": redactedCommands,
 		"findings": redactedFindings,
 	})
 	_ = os.WriteFile(summaryPath, []byte(summaryJSON+"\n"), 0o600)
@@ -386,7 +391,55 @@ func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, en
 	}
 }
 
-func writeCommandSidecar(rawPath string, commands []commandlog.Command, findings []analyzer.Finding) (string, error) {
+type commandFact struct {
+	Redacted         string
+	Hash             string
+	Categories       []string
+	AttackTechniques []string
+	Evidence         []string
+	Risk             analyzer.RiskLevel
+	Ordinal          int
+}
+
+func prepareCommandFacts(commands []commandlog.Command, findings []analyzer.Finding) ([]commandFact, []string, []analyzer.Finding) {
+	facts := make([]commandFact, 0, len(commands))
+	redactedCommands := make([]string, 0, len(commands))
+	var redactedFindings []analyzer.Finding
+	for _, command := range commands {
+		redacted := analyzer.Redact(command.Text)
+		commandFindings := redactFindingsForCommand(command.Text, redacted, findings)
+		fact := commandFact{
+			Ordinal:          command.Ordinal,
+			Redacted:         redacted,
+			Hash:             commandHash(command.Text),
+			Risk:             analyzer.MaxRisk(commandFindings),
+			Categories:       categoriesForFindings(commandFindings),
+			AttackTechniques: techniquesForFindings(commandFindings),
+			Evidence:         evidenceForFindings(commandFindings),
+		}
+		facts = append(facts, fact)
+		redactedCommands = append(redactedCommands, redacted)
+		redactedFindings = append(redactedFindings, commandFindings...)
+	}
+	return facts, redactedCommands, redactedFindings
+}
+
+func redactFindingsForCommand(command string, redacted string, findings []analyzer.Finding) []analyzer.Finding {
+	var out []analyzer.Finding
+	for _, finding := range findings {
+		if finding.Command != command {
+			continue
+		}
+		finding.Command = redacted
+		finding.Categories = append([]string(nil), finding.Categories...)
+		finding.AttackTechniques = append([]string(nil), finding.AttackTechniques...)
+		finding.Evidence = analyzer.Redact(finding.Evidence)
+		out = append(out, finding)
+	}
+	return out
+}
+
+func writeCommandSidecar(rawPath string, commands []commandFact) (string, error) {
 	path := sidecarPath(rawPath, "commands.jsonl")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -395,15 +448,14 @@ func writeCommandSidecar(rawPath string, commands []commandlog.Command, findings
 	defer file.Close()
 	enc := json.NewEncoder(file)
 	for _, command := range commands {
-		commandFindings := findingsForCommand(command.Text, findings)
 		if err := enc.Encode(map[string]any{
 			"ordinal":           command.Ordinal,
-			"command_redacted":  analyzer.Redact(command.Text),
-			"command_hash":      commandHash(command.Text),
-			"risk_level":        analyzer.MaxRisk(commandFindings),
-			"categories":        categoriesForFindings(commandFindings),
-			"attack_techniques": techniquesForFindings(commandFindings),
-			"evidence":          evidenceForFindings(commandFindings),
+			"command_redacted":  command.Redacted,
+			"command_hash":      command.Hash,
+			"risk_level":        command.Risk,
+			"categories":        command.Categories,
+			"attack_techniques": command.AttackTechniques,
+			"evidence":          command.Evidence,
 		}); err != nil {
 			return "", err
 		}
@@ -411,10 +463,10 @@ func writeCommandSidecar(rawPath string, commands []commandlog.Command, findings
 	return path, nil
 }
 
-func commandTexts(commands []commandlog.Command) []string {
+func rawCommandTexts(commands []commandlog.Command) []string {
 	out := make([]string, 0, len(commands))
 	for _, command := range commands {
-		out = append(out, analyzer.Redact(command.Text))
+		out = append(out, command.Text)
 	}
 	return out
 }
@@ -425,26 +477,7 @@ func sidecarPath(rawPath string, suffix string) string {
 }
 
 func commandHash(command string) string {
-	sum := sha256.Sum256([]byte(command))
-	return hex.EncodeToString(sum[:])
-}
-
-func riskForCommand(command string, findings []analyzer.Finding) analyzer.RiskLevel {
-	return analyzer.MaxRisk(findingsForCommand(command, findings))
-}
-
-func findingsForCommand(command string, findings []analyzer.Finding) []analyzer.Finding {
-	var matches []analyzer.Finding
-	for _, finding := range findings {
-		if finding.Command == command {
-			matches = append(matches, finding)
-		}
-	}
-	return analyzer.RedactFindings(matches)
-}
-
-func categoriesForCommand(command string, findings []analyzer.Finding) []string {
-	return categoriesForFindings(findingsForCommand(command, findings))
+	return strconv.FormatUint(xxhash.Sum64String(command), 16)
 }
 
 func categoriesForFindings(findings []analyzer.Finding) []string {
@@ -455,20 +488,12 @@ func categoriesForFindings(findings []analyzer.Finding) []string {
 	return out
 }
 
-func techniquesForCommand(command string, findings []analyzer.Finding) []string {
-	return techniquesForFindings(findingsForCommand(command, findings))
-}
-
 func techniquesForFindings(findings []analyzer.Finding) []string {
 	var out []string
 	for _, finding := range findings {
 		out = append(out, finding.AttackTechniques...)
 	}
 	return out
-}
-
-func evidenceForCommand(command string, findings []analyzer.Finding) []string {
-	return evidenceForFindings(findingsForCommand(command, findings))
 }
 
 func evidenceForFindings(findings []analyzer.Finding) []string {

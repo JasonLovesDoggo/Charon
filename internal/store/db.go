@@ -24,14 +24,29 @@ func New(db DBTX) *Queries {
 func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	q := Queries{db: db}
 	var err error
+	if q.claimAnalysisJobStmt, err = db.PrepareContext(ctx, claimAnalysisJob); err != nil {
+		return nil, fmt.Errorf("error preparing query ClaimAnalysisJob: %w", err)
+	}
+	if q.completeAnalysisJobStmt, err = db.PrepareContext(ctx, completeAnalysisJob); err != nil {
+		return nil, fmt.Errorf("error preparing query CompleteAnalysisJob: %w", err)
+	}
 	if q.createSessionStmt, err = db.PrepareContext(ctx, createSession); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateSession: %w", err)
 	}
 	if q.endSessionStmt, err = db.PrepareContext(ctx, endSession); err != nil {
 		return nil, fmt.Errorf("error preparing query EndSession: %w", err)
 	}
+	if q.failAnalysisJobStmt, err = db.PrepareContext(ctx, failAnalysisJob); err != nil {
+		return nil, fmt.Errorf("error preparing query FailAnalysisJob: %w", err)
+	}
+	if q.getAnalysisBacklogStatsStmt, err = db.PrepareContext(ctx, getAnalysisBacklogStats); err != nil {
+		return nil, fmt.Errorf("error preparing query GetAnalysisBacklogStats: %w", err)
+	}
 	if q.getSessionStmt, err = db.PrepareContext(ctx, getSession); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSession: %w", err)
+	}
+	if q.insertAnalysisJobStmt, err = db.PrepareContext(ctx, insertAnalysisJob); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertAnalysisJob: %w", err)
 	}
 	if q.insertAnalyzerEventStmt, err = db.PrepareContext(ctx, insertAnalyzerEvent); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertAnalyzerEvent: %w", err)
@@ -74,6 +89,16 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 
 func (q *Queries) Close() error {
 	var err error
+	if q.claimAnalysisJobStmt != nil {
+		if cerr := q.claimAnalysisJobStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing claimAnalysisJobStmt: %w", cerr)
+		}
+	}
+	if q.completeAnalysisJobStmt != nil {
+		if cerr := q.completeAnalysisJobStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing completeAnalysisJobStmt: %w", cerr)
+		}
+	}
 	if q.createSessionStmt != nil {
 		if cerr := q.createSessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createSessionStmt: %w", cerr)
@@ -84,9 +109,24 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing endSessionStmt: %w", cerr)
 		}
 	}
+	if q.failAnalysisJobStmt != nil {
+		if cerr := q.failAnalysisJobStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing failAnalysisJobStmt: %w", cerr)
+		}
+	}
+	if q.getAnalysisBacklogStatsStmt != nil {
+		if cerr := q.getAnalysisBacklogStatsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getAnalysisBacklogStatsStmt: %w", cerr)
+		}
+	}
 	if q.getSessionStmt != nil {
 		if cerr := q.getSessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getSessionStmt: %w", cerr)
+		}
+	}
+	if q.insertAnalysisJobStmt != nil {
+		if cerr := q.insertAnalysisJobStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertAnalysisJobStmt: %w", cerr)
 		}
 	}
 	if q.insertAnalyzerEventStmt != nil {
@@ -188,9 +228,14 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 type Queries struct {
 	db                                      DBTX
 	tx                                      *sql.Tx
+	claimAnalysisJobStmt                    *sql.Stmt
+	completeAnalysisJobStmt                 *sql.Stmt
 	createSessionStmt                       *sql.Stmt
 	endSessionStmt                          *sql.Stmt
+	failAnalysisJobStmt                     *sql.Stmt
+	getAnalysisBacklogStatsStmt             *sql.Stmt
 	getSessionStmt                          *sql.Stmt
+	insertAnalysisJobStmt                   *sql.Stmt
 	insertAnalyzerEventStmt                 *sql.Stmt
 	insertCommandStmt                       *sql.Stmt
 	insertRequesterInvestigationStmt        *sql.Stmt
@@ -209,9 +254,14 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
 		db:                                      tx,
 		tx:                                      tx,
+		claimAnalysisJobStmt:                    q.claimAnalysisJobStmt,
+		completeAnalysisJobStmt:                 q.completeAnalysisJobStmt,
 		createSessionStmt:                       q.createSessionStmt,
 		endSessionStmt:                          q.endSessionStmt,
+		failAnalysisJobStmt:                     q.failAnalysisJobStmt,
+		getAnalysisBacklogStatsStmt:             q.getAnalysisBacklogStatsStmt,
 		getSessionStmt:                          q.getSessionStmt,
+		insertAnalysisJobStmt:                   q.insertAnalysisJobStmt,
 		insertAnalyzerEventStmt:                 q.insertAnalyzerEventStmt,
 		insertCommandStmt:                       q.insertCommandStmt,
 		insertRequesterInvestigationStmt:        q.insertRequesterInvestigationStmt,

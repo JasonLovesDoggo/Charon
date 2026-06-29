@@ -386,8 +386,8 @@ provider = "openai_compatible"
 base_url = "https://openrouter.ai/api/v1"
 api_key_env = "CHARON_ANALYZER_API_KEY"
 timeout = "30s"
-queue_size = 32
 workers = 1
+backpressure_log_interval = "30s"
 max_transcript_bytes = 200000
 redact = true
 
@@ -534,6 +534,23 @@ analyzer_events(
   workers integer,
   payload_json text not null,
   created_at text not null
+)
+
+analysis_jobs(
+  id text primary key,
+  scope text not null,
+  session_id text not null,
+  request_json text not null,
+  status text not null,
+  attempts integer not null,
+  max_attempts integer not null,
+  next_run_at text not null,
+  locked_by text,
+  locked_until text,
+  last_error text,
+  created_at text not null,
+  updated_at text not null,
+  completed_at text
 )
 ```
 
@@ -786,8 +803,6 @@ base_url = "https://openrouter.ai/api/v1"
 api_key_env = "CHARON_ANALYZER_API_KEY"
 timeout = "30s"
 workers = 1
-queue_size = 32
-queue_full_policy = "drop_and_log"
 backpressure_log_interval = "30s"
 max_transcript_bytes = 200000
 redact = true
@@ -812,11 +827,12 @@ min_risk_for_investigation = "medium"
 ### Async Behavior
 
 - Disabled by default.
-- On session close, store facts and enqueue screener without blocking the SSH client.
-- Worker pool default: 1.
-- Worker count is configurable. Increase it only after analyzer logs show sustained queue depth, queue wait time, or dropped jobs.
-- If queue is full, log `analysis_skipped_queue_full` to the analyzer log and session index.
-- Log periodic backpressure events while the queue remains above a configured threshold: queue depth, queue capacity, oldest job age, active workers, completed jobs, failed jobs, dropped jobs, p50/p95 analysis duration, and recommendation such as `increase_workers`.
+- The proxy process only stores facts and inserts durable SQLite jobs; it does not call the LLM provider.
+- `charon-analyzer` sidecar workers claim jobs from `analysis_jobs` with a lease and retry failed work with bounded backoff.
+- Worker pool default: 1 per analyzer process.
+- Worker count and analyzer process count are configurable. Increase them only after analyzer logs show sustained queue depth or queue wait time.
+- Jobs are never dropped because an in-memory queue is full; if workers are down, jobs remain in SQLite.
+- Log periodic backlog events with queue depth, oldest ready job, active workers, and a recommendation such as `spin_up_another_worker`.
 - If transcript exceeds max size, log `analysis_skipped_too_large`.
 - Retry transient network/rate-limit/server errors once or twice.
 - Do not retry auth, bad request, schema, or policy errors.
@@ -827,7 +843,7 @@ min_risk_for_investigation = "medium"
 Analyzer events should be JSONL even when the session index uses SQLite:
 
 ```json
-{"event":"analysis_backpressure","queue_depth":31,"queue_size":32,"oldest_job_age_ms":185000,"workers":1,"recommendation":"increase_workers"}
+{"event":"analysis_backlog_growing","queue_depth":31,"oldest_ready_at":"2026-06-28T17:00:00Z","workers":1,"recommendation":"spin_up_another_worker"}
 ```
 
 ### Summary Schema
