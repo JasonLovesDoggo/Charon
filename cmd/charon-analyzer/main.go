@@ -89,6 +89,7 @@ func run(ctx context.Context, args []string) error {
 			WorkerID:           id,
 			LeaseDuration:      timeout + 30*time.Second,
 			BacklogLogInterval: backlogInterval,
+			WorkerCount:        workers,
 		}
 		wg.Add(1)
 		go func() {
