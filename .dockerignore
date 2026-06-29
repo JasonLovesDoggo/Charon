@@ -8,3 +8,4 @@ docs/ssh-proxy-research
 *.db
 *.db-shm
 *.db-wal
+.env
