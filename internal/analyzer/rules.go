@@ -9,15 +9,61 @@ import (
 	"charon/internal/config"
 )
 
-type RiskLevel string
+type RiskLevel int
 
 const (
-	RiskNone     RiskLevel = "none"
-	RiskLow      RiskLevel = "low"
-	RiskMedium   RiskLevel = "medium"
-	RiskHigh     RiskLevel = "high"
-	RiskCritical RiskLevel = "critical"
+	RiskUnknown RiskLevel = iota
+	RiskNone
+	RiskLow
+	RiskMedium
+	RiskHigh
+	RiskCritical
 )
+
+var riskLevelNames = [...]string{"", "none", "low", "medium", "high", "critical"}
+
+func ParseRiskLevel(s string) (RiskLevel, error) {
+	for level, name := range riskLevelNames {
+		if level == 0 {
+			continue
+		}
+		if s == name {
+			return RiskLevel(level), nil
+		}
+	}
+	return RiskNone, fmt.Errorf("unknown risk level %q", s)
+}
+
+func (r RiskLevel) String() string {
+	if r.Valid() {
+		return riskLevelNames[r]
+	}
+	return fmt.Sprintf("RiskLevel(%d)", int(r))
+}
+
+func (r RiskLevel) Valid() bool {
+	return r >= RiskNone && r <= RiskCritical
+}
+
+func (r RiskLevel) MarshalJSON() ([]byte, error) {
+	if !r.Valid() {
+		return nil, fmt.Errorf("unknown risk level %d", int(r))
+	}
+	return json.Marshal(r.String())
+}
+
+func (r *RiskLevel) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	level, err := ParseRiskLevel(s)
+	if err != nil {
+		return fmt.Errorf("risk_level %q is invalid", s)
+	}
+	*r = level
+	return nil
+}
 
 type Rule struct {
 	Pattern          *regexp.Regexp
@@ -74,6 +120,10 @@ func CompileRules(cfg []config.StaticRuleConfig) ([]Rule, error) {
 	}
 	rules := make([]Rule, 0, len(cfg))
 	for _, item := range cfg {
+		risk, err := ParseRiskLevel(item.RiskLevel)
+		if err != nil {
+			return nil, err
+		}
 		re, err := regexp.Compile(item.Pattern)
 		if err != nil {
 			return nil, err
@@ -81,7 +131,7 @@ func CompileRules(cfg []config.StaticRuleConfig) ([]Rule, error) {
 		rules = append(rules, Rule{
 			Name:             item.Name,
 			Pattern:          re,
-			RiskLevel:        RiskLevel(item.RiskLevel),
+			RiskLevel:        risk,
 			Categories:       item.Categories,
 			AttackTechniques: item.AttackTechniques,
 			Evidence:         item.Evidence,
@@ -155,26 +205,11 @@ func stringListFromJSON(raw json.RawMessage) ([]string, error) {
 func MaxRisk(findings []Finding) RiskLevel {
 	max := RiskNone
 	for _, finding := range findings {
-		if riskRank(finding.RiskLevel) > riskRank(max) {
+		if finding.RiskLevel > max {
 			max = finding.RiskLevel
 		}
 	}
 	return max
-}
-
-func riskRank(level RiskLevel) int {
-	switch level {
-	case RiskCritical:
-		return 5
-	case RiskHigh:
-		return 4
-	case RiskMedium:
-		return 3
-	case RiskLow:
-		return 2
-	default:
-		return 1
-	}
 }
 
 func defaultRuleConfig() []config.StaticRuleConfig {
@@ -182,7 +217,7 @@ func defaultRuleConfig() []config.StaticRuleConfig {
 		{
 			Name:             "credential_file_access",
 			Pattern:          `(^|\s)(cat|less|more|grep|awk|sed)\s+.*(/etc/shadow|\.ssh/id_[a-zA-Z0-9_]+|\.aws/credentials|\.env)(\s|$)`,
-			RiskLevel:        string(RiskHigh),
+			RiskLevel:        RiskHigh.String(),
 			Categories:       []string{"credential_access"},
 			AttackTechniques: []string{"T1003", "T1552"},
 			Evidence:         "Reads files commonly containing credentials or secrets.",
@@ -190,7 +225,7 @@ func defaultRuleConfig() []config.StaticRuleConfig {
 		{
 			Name:             "curl_to_shell",
 			Pattern:          `(curl|wget).*(bash|sh)|(?:bash|sh)\s+<\s*\((curl|wget)`,
-			RiskLevel:        string(RiskHigh),
+			RiskLevel:        RiskHigh.String(),
 			Categories:       []string{"execution", "defense_evasion"},
 			AttackTechniques: []string{"T1059.004"},
 			Evidence:         "Downloads remote content and executes it through a shell.",
@@ -198,7 +233,7 @@ func defaultRuleConfig() []config.StaticRuleConfig {
 		{
 			Name:             "persistence_authorized_keys",
 			Pattern:          `authorized_keys`,
-			RiskLevel:        string(RiskMedium),
+			RiskLevel:        RiskMedium.String(),
 			Categories:       []string{"persistence"},
 			AttackTechniques: []string{"T1098.004"},
 			Evidence:         "Touches SSH authorized_keys, which can establish persistence.",
@@ -206,7 +241,7 @@ func defaultRuleConfig() []config.StaticRuleConfig {
 		{
 			Name:             "destructive_delete",
 			Pattern:          `(^|\s)rm\s+(-[^\s]*r[^\s]*f|-f[^\s]*r)\s+/`,
-			RiskLevel:        string(RiskCritical),
+			RiskLevel:        RiskCritical.String(),
 			Categories:       []string{"impact"},
 			AttackTechniques: []string{"T1485"},
 			Evidence:         "Runs recursive forced deletion from an absolute path.",

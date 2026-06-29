@@ -1,6 +1,9 @@
 package analyzer
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestDefaultRulesDetectRiskyCommands(t *testing.T) {
 	rules, err := CompileRules(nil)
@@ -28,5 +31,23 @@ func TestDefaultRulesMarkDestructiveDeletesCritical(t *testing.T) {
 	findings := ApplyRules(rules, []string{"rm -rf /var/tmp/build"})
 	if got := MaxRisk(findings); got != RiskCritical {
 		t.Fatalf("MaxRisk() = %q", got)
+	}
+}
+
+func TestRiskLevelJSONUsesNames(t *testing.T) {
+	body, err := json.Marshal(RiskHigh)
+	if err != nil {
+		t.Fatalf("Marshal() error = %v", err)
+	}
+	if string(body) != `"high"` {
+		t.Fatalf("Marshal() = %s", body)
+	}
+
+	var risk RiskLevel
+	if err := json.Unmarshal([]byte(`"critical"`), &risk); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
+	}
+	if risk <= RiskHigh {
+		t.Fatalf("risk ordering broke: %q <= %q", risk, RiskHigh)
 	}
 }

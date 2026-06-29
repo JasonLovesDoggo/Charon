@@ -205,7 +205,7 @@ func (s *Server) createSession(ctx context.Context, state sessionState) {
 		UpstreamAddr:         s.cfg.Upstream.Address(),
 		StartedAt:            state.startedAt.Format(time.RFC3339Nano),
 		RawLogPath:           state.rawLogPath,
-		RiskLevel:            nullableString(string(analyzer.RiskNone)),
+		RiskLevel:            nullableString(analyzer.RiskNone.String()),
 		Confidence:           nullableString("high"),
 	})
 	if err != nil {

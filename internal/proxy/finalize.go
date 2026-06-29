@@ -33,7 +33,16 @@ func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedA
 		s.logger.Error("write command sidecar failed", "session", state.id, "err", err)
 	}
 	s.persistSessionFacts(ctx, state, endedAt, commandFacts, redactedCommands, redactedFindings, risk, commandLogPath)
-	s.enqueueRequesterInvestigation(ctx, state, endedAt, risk)
+	if err := analyzer.EnqueueRequesterInvestigation(ctx, s.store, s.cfg.Analysis, s.cfg.Correlation, analyzer.RequesterInvestigationInput{
+		SessionID:            state.id,
+		Username:             state.username,
+		PublicKeyFingerprint: state.publicKeyFingerprint,
+		Risk:                 risk,
+		EndedAt:              endedAt,
+		SummaryPath:          sidecarPath(state.rawLogPath, "requester.llm.summary.json"),
+	}); err != nil {
+		s.logger.Error("enqueue requester investigation failed", "session", state.id, "err", err)
+	}
 	if s.store != nil && s.cfg.Analysis.Enabled {
 		if err := s.enqueueAnalysisJob(ctx, analyzer.AnalysisRequest{
 			SessionID:            state.id,
@@ -66,7 +75,7 @@ func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, en
 			CommandRedacted:      command.Redacted,
 			CommandHash:          command.Hash,
 			StartedAt:            nullableString(state.startedAt.Format(time.RFC3339Nano)),
-			RuleRiskLevel:        nullableString(string(command.Risk)),
+			RuleRiskLevel:        nullableString(command.Risk.String()),
 			CategoriesJson:       findingsJSON(command.Categories),
 			AttackTechniquesJson: findingsJSON(command.AttackTechniques),
 			EvidenceJson:         findingsJSON(command.Evidence),
@@ -97,7 +106,7 @@ func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, en
 		EndedAt:        nullableString(endedAt.Format(time.RFC3339Nano)),
 		CommandLogPath: nullableString(commandLogPath),
 		SummaryPath:    nullableString(summaryPath),
-		RiskLevel:      nullableString(string(risk)),
+		RiskLevel:      nullableString(risk.String()),
 		Confidence:     nullableString("medium"),
 		ID:             state.id,
 	})
