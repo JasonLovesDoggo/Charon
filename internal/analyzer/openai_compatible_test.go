@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestOpenRouterAnalyze(t *testing.T) {
+func TestOpenAICompatibleClientAnalyze(t *testing.T) {
 	var seenAuth string
 	var seenBody seenChatRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +26,7 @@ func TestOpenRouterAnalyze(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := OpenRouter{BaseURL: server.URL, APIKey: "secret"}
+	client := OpenAICompatibleClient{BaseURL: server.URL, APIKey: "secret"}
 	result, err := client.Analyze(context.Background(), AnalysisRequest{
 		SessionID:       "s1",
 		Username:        "alice",
@@ -77,7 +77,7 @@ func TestOpenRouterAnalyze(t *testing.T) {
 	}
 }
 
-func TestOpenRouterAnalyzeIncludesSessionSummaries(t *testing.T) {
+func TestOpenAICompatibleClientAnalyzeIncludesSessionSummaries(t *testing.T) {
 	var seenBody seenChatRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&seenBody); err != nil {
@@ -89,7 +89,7 @@ func TestOpenRouterAnalyzeIncludesSessionSummaries(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := OpenRouter{BaseURL: server.URL}
+	client := OpenAICompatibleClient{BaseURL: server.URL}
 	_, err := client.Analyze(context.Background(), AnalysisRequest{
 		SessionID:       "s2",
 		Username:        "alice",
@@ -129,7 +129,7 @@ func TestOpenRouterAnalyzeIncludesSessionSummaries(t *testing.T) {
 	}
 }
 
-func TestOpenRouterAnalyzeRejectsInvalidRisk(t *testing.T) {
+func TestOpenAICompatibleClientAnalyzeRejectsInvalidRisk(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -137,7 +137,7 @@ func TestOpenRouterAnalyzeRejectsInvalidRisk(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := OpenRouter{BaseURL: server.URL}
+	client := OpenAICompatibleClient{BaseURL: server.URL}
 	_, err := client.Analyze(context.Background(), AnalysisRequest{
 		SessionID: "s1",
 		Username:  "alice",
@@ -151,7 +151,7 @@ func TestOpenRouterAnalyzeRejectsInvalidRisk(t *testing.T) {
 	}
 }
 
-func TestOpenRouterAnalyzeNormalizesSensitiveDataObserved(t *testing.T) {
+func TestOpenAICompatibleClientAnalyzeNormalizesSensitiveDataObserved(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
@@ -182,7 +182,7 @@ func TestOpenRouterAnalyzeNormalizesSensitiveDataObserved(t *testing.T) {
 	}
 }
 
-func TestOpenRouterAnalyzeNormalizesFindingStringLists(t *testing.T) {
+func TestOpenAICompatibleClientAnalyzeNormalizesFindingStringLists(t *testing.T) {
 	result, err := decodeAnalysisResult(`{
 		"summary":"exfiltration",
 		"risk_level":"high",

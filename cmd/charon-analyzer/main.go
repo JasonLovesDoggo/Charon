@@ -74,7 +74,7 @@ func run(ctx context.Context, args []string) error {
 		id += "-" + strconv.Itoa(i+1)
 		worker := analyzer.Worker{
 			Queue: analyzer.JobQueue{Store: st},
-			Client: analyzer.OpenRouter{
+			Client: analyzer.OpenAICompatibleClient{
 				BaseURL: cfg.Analysis.BaseURL,
 				APIKey:  apiKey,
 				Timeout: timeout,
