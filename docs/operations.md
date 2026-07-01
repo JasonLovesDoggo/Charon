@@ -33,6 +33,8 @@ CHARON_LISTENER_FD=3 charon -config /etc/charon/charon.toml
 
 When `CHARON_LISTENER_FD` is set, Charon opens that descriptor with `os.NewFile` and `net.FileListener` instead of binding `[listen].address`. When it is unset, normal `listen.address` binding is unchanged.
 
+Accepted TCP clients must complete the SSH handshake within 30 seconds. Charon clears that deadline after a successful handshake, so established SSH sessions can continue draining normally.
+
 Supported deployment patterns:
 
 - Native supervisors that pass the listener through an `exec.Cmd.ExtraFiles`-style inherited fd.
