@@ -64,10 +64,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer st.Close()
 
-	workers := cfg.Analysis.Workers
-	if workers < 1 {
-		workers = 1
-	}
+	workers := max(cfg.Analysis.Workers, 1)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		id := *workerID
@@ -77,7 +74,7 @@ func run(ctx context.Context, args []string) error {
 		id += "-" + strconv.Itoa(i+1)
 		worker := analyzer.Worker{
 			Queue: analyzer.JobQueue{Store: st},
-			Client: analyzer.OpenRouter{
+			Client: analyzer.OpenAICompatibleClient{
 				BaseURL: cfg.Analysis.BaseURL,
 				APIKey:  apiKey,
 				Timeout: timeout,
@@ -90,13 +87,11 @@ func run(ctx context.Context, args []string) error {
 			BacklogLogInterval: backlogInterval,
 			WorkerCount:        workers,
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := worker.Run(ctx); err != nil {
 				logger.Error("analysis worker stopped", "worker", id, "err", err)
 			}
-		}()
+		})
 	}
 	logger.Info("starting analyzer workers", "workers", workers)
 	<-ctx.Done()

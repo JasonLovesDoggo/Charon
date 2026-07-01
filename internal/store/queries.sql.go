@@ -46,7 +46,7 @@ type ClaimAnalysisJobParams struct {
 }
 
 func (q *Queries) ClaimAnalysisJob(ctx context.Context, arg ClaimAnalysisJobParams) (AnalysisJob, error) {
-	row := q.queryRow(ctx, q.claimAnalysisJobStmt, claimAnalysisJob,
+	row := q.db.QueryRowContext(ctx, claimAnalysisJob,
 		arg.WorkerID,
 		arg.LockedUntil,
 		arg.UpdatedAt,
@@ -91,7 +91,7 @@ type CompleteAnalysisJobParams struct {
 }
 
 func (q *Queries) CompleteAnalysisJob(ctx context.Context, arg CompleteAnalysisJobParams) error {
-	_, err := q.exec(ctx, q.completeAnalysisJobStmt, completeAnalysisJob, arg.CompletedAt, arg.UpdatedAt, arg.ID)
+	_, err := q.db.ExecContext(ctx, completeAnalysisJob, arg.CompletedAt, arg.UpdatedAt, arg.ID)
 	return err
 }
 
@@ -118,7 +118,7 @@ type CreateSessionParams struct {
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
-	_, err := q.exec(ctx, q.createSessionStmt, createSession,
+	_, err := q.db.ExecContext(ctx, createSession,
 		arg.ID,
 		arg.Username,
 		arg.AuthMethod,
@@ -149,7 +149,7 @@ type EndSessionParams struct {
 }
 
 func (q *Queries) EndSession(ctx context.Context, arg EndSessionParams) error {
-	_, err := q.exec(ctx, q.endSessionStmt, endSession,
+	_, err := q.db.ExecContext(ctx, endSession,
 		arg.EndedAt,
 		arg.CommandLogPath,
 		arg.SummaryPath,
@@ -180,7 +180,7 @@ type FailAnalysisJobParams struct {
 }
 
 func (q *Queries) FailAnalysisJob(ctx context.Context, arg FailAnalysisJobParams) error {
-	_, err := q.exec(ctx, q.failAnalysisJobStmt, failAnalysisJob,
+	_, err := q.db.ExecContext(ctx, failAnalysisJob,
 		arg.LastError,
 		arg.NextRunAt,
 		arg.UpdatedAt,
@@ -204,7 +204,7 @@ type GetAnalysisBacklogStatsRow struct {
 }
 
 func (q *Queries) GetAnalysisBacklogStats(ctx context.Context, nextRunAt string) (GetAnalysisBacklogStatsRow, error) {
-	row := q.queryRow(ctx, q.getAnalysisBacklogStatsStmt, getAnalysisBacklogStats, nextRunAt)
+	row := q.db.QueryRowContext(ctx, getAnalysisBacklogStats, nextRunAt)
 	var i GetAnalysisBacklogStatsRow
 	err := row.Scan(&i.ReadyCount, &i.OldestReadyAt)
 	return i, err
@@ -216,7 +216,7 @@ where id = ?
 `
 
 func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
-	row := q.queryRow(ctx, q.getSessionStmt, getSession, id)
+	row := q.db.QueryRowContext(ctx, getSession, id)
 	var i Session
 	err := row.Scan(
 		&i.ID,
@@ -257,7 +257,7 @@ type InsertAnalysisJobParams struct {
 }
 
 func (q *Queries) InsertAnalysisJob(ctx context.Context, arg InsertAnalysisJobParams) error {
-	_, err := q.exec(ctx, q.insertAnalysisJobStmt, insertAnalysisJob,
+	_, err := q.db.ExecContext(ctx, insertAnalysisJob,
 		arg.ID,
 		arg.Scope,
 		arg.SessionID,
@@ -289,7 +289,7 @@ type InsertAnalyzerEventParams struct {
 }
 
 func (q *Queries) InsertAnalyzerEvent(ctx context.Context, arg InsertAnalyzerEventParams) error {
-	_, err := q.exec(ctx, q.insertAnalyzerEventStmt, insertAnalyzerEvent,
+	_, err := q.db.ExecContext(ctx, insertAnalyzerEvent,
 		arg.SessionID,
 		arg.Event,
 		arg.QueueDepth,
@@ -323,7 +323,7 @@ type InsertCommandParams struct {
 }
 
 func (q *Queries) InsertCommand(ctx context.Context, arg InsertCommandParams) error {
-	_, err := q.exec(ctx, q.insertCommandStmt, insertCommand,
+	_, err := q.db.ExecContext(ctx, insertCommand,
 		arg.SessionID,
 		arg.Ordinal,
 		arg.CommandRedacted,
@@ -358,7 +358,7 @@ type InsertRequesterInvestigationParams struct {
 }
 
 func (q *Queries) InsertRequesterInvestigation(ctx context.Context, arg InsertRequesterInvestigationParams) error {
-	_, err := q.exec(ctx, q.insertRequesterInvestigationStmt, insertRequesterInvestigation,
+	_, err := q.db.ExecContext(ctx, insertRequesterInvestigation,
 		arg.ID,
 		arg.JoinUsername,
 		arg.JoinPublicKeyFingerprint,
@@ -378,7 +378,7 @@ limit ?
 `
 
 func (q *Queries) ListAnalyzerEvents(ctx context.Context, limit int64) ([]AnalyzerEvent, error) {
-	rows, err := q.query(ctx, q.listAnalyzerEventsStmt, listAnalyzerEvents, limit)
+	rows, err := q.db.QueryContext(ctx, listAnalyzerEvents, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +432,7 @@ type ListCorrelationCandidatesParams struct {
 }
 
 func (q *Queries) ListCorrelationCandidates(ctx context.Context, arg ListCorrelationCandidatesParams) ([]Session, error) {
-	rows, err := q.query(ctx, q.listCorrelationCandidatesStmt, listCorrelationCandidates,
+	rows, err := q.db.QueryContext(ctx, listCorrelationCandidates,
 		arg.LookbackStart,
 		arg.Username,
 		arg.PublicKeyFingerprint,
@@ -516,7 +516,7 @@ type ListCorrelationSummariesRow struct {
 }
 
 func (q *Queries) ListCorrelationSummaries(ctx context.Context, arg ListCorrelationSummariesParams) ([]ListCorrelationSummariesRow, error) {
-	rows, err := q.query(ctx, q.listCorrelationSummariesStmt, listCorrelationSummaries,
+	rows, err := q.db.QueryContext(ctx, listCorrelationSummaries,
 		arg.LookbackStart,
 		arg.Username,
 		arg.PublicKeyFingerprint,
@@ -559,7 +559,7 @@ order by ordinal
 `
 
 func (q *Queries) ListSessionCommands(ctx context.Context, sessionID string) ([]Command, error) {
-	rows, err := q.query(ctx, q.listSessionCommandsStmt, listSessionCommands, sessionID)
+	rows, err := q.db.QueryContext(ctx, listSessionCommands, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -606,7 +606,7 @@ type ListSessionsByPublicKeyFingerprintParams struct {
 }
 
 func (q *Queries) ListSessionsByPublicKeyFingerprint(ctx context.Context, arg ListSessionsByPublicKeyFingerprintParams) ([]Session, error) {
-	rows, err := q.query(ctx, q.listSessionsByPublicKeyFingerprintStmt, listSessionsByPublicKeyFingerprint, arg.PublicKeyFingerprint, arg.StartedAt, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listSessionsByPublicKeyFingerprint, arg.PublicKeyFingerprint, arg.StartedAt, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -656,7 +656,7 @@ type ListSessionsByUsernameParams struct {
 }
 
 func (q *Queries) ListSessionsByUsername(ctx context.Context, arg ListSessionsByUsernameParams) ([]Session, error) {
-	rows, err := q.query(ctx, q.listSessionsByUsernameStmt, listSessionsByUsername, arg.Username, arg.StartedAt, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listSessionsByUsername, arg.Username, arg.StartedAt, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -704,7 +704,7 @@ type UpdateRequesterInvestigationSummaryParams struct {
 }
 
 func (q *Queries) UpdateRequesterInvestigationSummary(ctx context.Context, arg UpdateRequesterInvestigationSummaryParams) error {
-	_, err := q.exec(ctx, q.updateRequesterInvestigationSummaryStmt, updateRequesterInvestigationSummary, arg.SummaryJson, arg.ID)
+	_, err := q.db.ExecContext(ctx, updateRequesterInvestigationSummary, arg.SummaryJson, arg.ID)
 	return err
 }
 
@@ -721,7 +721,7 @@ type UpdateSessionAnalysisParams struct {
 }
 
 func (q *Queries) UpdateSessionAnalysis(ctx context.Context, arg UpdateSessionAnalysisParams) error {
-	_, err := q.exec(ctx, q.updateSessionAnalysisStmt, updateSessionAnalysis, arg.RiskLevel, arg.Confidence, arg.ID)
+	_, err := q.db.ExecContext(ctx, updateSessionAnalysis, arg.RiskLevel, arg.Confidence, arg.ID)
 	return err
 }
 
@@ -745,7 +745,7 @@ type UpsertSessionSummaryParams struct {
 }
 
 func (q *Queries) UpsertSessionSummary(ctx context.Context, arg UpsertSessionSummaryParams) error {
-	_, err := q.exec(ctx, q.upsertSessionSummaryStmt, upsertSessionSummary,
+	_, err := q.db.ExecContext(ctx, upsertSessionSummary,
 		arg.SessionID,
 		arg.SummaryJson,
 		arg.FactsJson,

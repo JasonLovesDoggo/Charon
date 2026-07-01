@@ -56,7 +56,7 @@ type ForwardingConfig struct {
 
 type AnalysisConfig struct {
 	Screener                AnalysisModelConfig `toml:"screener"`
-	Investigator            AnalysisModelConfig `toml:"investigator"`
+	Investigator            InvestigatorConfig  `toml:"investigator"`
 	Provider                string              `toml:"provider"`
 	BaseURL                 string              `toml:"base_url"`
 	APIKeyEnv               string              `toml:"api_key_env"`
@@ -70,6 +70,11 @@ type AnalysisConfig struct {
 }
 
 type AnalysisModelConfig struct {
+	Model           string `toml:"model"`
+	ReasoningEffort string `toml:"reasoning_effort"`
+}
+
+type InvestigatorConfig struct {
 	Model           string `toml:"model"`
 	ReasoningEffort string `toml:"reasoning_effort"`
 	RunOn           string `toml:"run_on"`
@@ -104,10 +109,22 @@ func Load(path string) (Config, error) {
 	if _, err := os.Stat(path); err != nil {
 		return Config{}, err
 	}
-	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+	meta, err := toml.DecodeFile(path, &cfg)
+	if err != nil {
 		return Config{}, err
 	}
+	if keys := meta.Undecoded(); len(keys) > 0 {
+		return Config{}, fmt.Errorf("unknown config keys: %s", formatTOMLKeys(keys))
+	}
 	return cfg, cfg.Validate()
+}
+
+func formatTOMLKeys(keys []toml.Key) string {
+	names := make([]string, 0, len(keys))
+	for _, key := range keys {
+		names = append(names, key.String())
+	}
+	return strings.Join(names, ", ")
 }
 
 func Defaults() Config {
@@ -137,9 +154,8 @@ func Defaults() Config {
 			Screener: AnalysisModelConfig{
 				Model:           "qwen/qwen3.6-flash",
 				ReasoningEffort: "low",
-				RunOn:           "every_session",
 			},
-			Investigator: AnalysisModelConfig{
+			Investigator: InvestigatorConfig{
 				Model:           "openai/gpt-5.5-20260423",
 				ReasoningEffort: "high",
 				RunOn:           "high_risk_or_clustered",
@@ -213,16 +229,15 @@ func (c Config) Validate() error {
 	if c.Analysis.Provider != "openai_compatible" {
 		errs = append(errs, fmt.Errorf("analysis.provider %q is invalid", c.Analysis.Provider))
 	}
-	if c.Analysis.MaxTranscriptBytes < 1 {
-		errs = append(errs, errors.New("analysis.max_transcript_bytes must be at least 1"))
-	}
 	if !c.Analysis.Redact {
 		errs = append(errs, errors.New("analysis.redact=false is not supported"))
 	}
-	if c.Analysis.Screener.RunOn != "every_session" {
-		errs = append(errs, fmt.Errorf("analysis.screener.run_on %q is invalid", c.Analysis.Screener.RunOn))
+	if c.Analysis.MaxTranscriptBytes < 1 {
+		errs = append(errs, errors.New("analysis.max_transcript_bytes must be at least 1"))
 	}
-	if c.Analysis.Investigator.RunOn != "high_risk_or_clustered" {
+	switch c.Analysis.Investigator.RunOn {
+	case "high_risk_or_clustered", "disabled":
+	default:
 		errs = append(errs, fmt.Errorf("analysis.investigator.run_on %q is invalid", c.Analysis.Investigator.RunOn))
 	}
 	if c.Correlation.MaxSessionsPerRequester < 1 {
@@ -266,8 +281,8 @@ func (a AnalysisConfig) BackpressureInterval() (time.Duration, error) {
 }
 
 func (c CorrelationConfig) LookbackDuration() (time.Duration, error) {
-	if strings.HasSuffix(c.Lookback, "d") {
-		days, err := strconv.ParseFloat(strings.TrimSuffix(c.Lookback, "d"), 64)
+	if before, ok := strings.CutSuffix(c.Lookback, "d"); ok {
+		days, err := strconv.ParseFloat(before, 64)
 		if err != nil {
 			return 0, err
 		}

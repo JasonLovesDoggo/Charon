@@ -24,7 +24,7 @@ func TestServerProxiesExecAndLogsCommand(t *testing.T) {
 	upstream := startExecUpstream(t)
 	defer upstream.close()
 	dir := t.TempDir()
-	_, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
+	proxyHostKey, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
 	st, err := store.Open(ctx, ":memory:")
 	if err != nil {
 		t.Fatalf("store.Open() error = %v", err)
@@ -71,7 +71,7 @@ func TestServerProxiesExecAndLogsCommand(t *testing.T) {
 	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
 		User:            "alice",
 		Auth:            []ssh.AuthMethod{ssh.Password("alice")},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: ssh.FixedHostKey(proxyHostKey.PublicKey()),
 		Timeout:         5 * time.Second,
 	})
 	if err != nil {
@@ -113,7 +113,7 @@ func TestServerForwardsPTYAndWindowChange(t *testing.T) {
 	upstream := startExecUpstream(t)
 	defer upstream.close()
 	dir := t.TempDir()
-	_, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
+	proxyHostKey, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
 	st, err := store.Open(ctx, ":memory:")
 	if err != nil {
 		t.Fatalf("store.Open() error = %v", err)
@@ -158,7 +158,7 @@ func TestServerForwardsPTYAndWindowChange(t *testing.T) {
 	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
 		User:            "alice",
 		Auth:            []ssh.AuthMethod{ssh.Password("alice")},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: ssh.FixedHostKey(proxyHostKey.PublicKey()),
 		Timeout:         5 * time.Second,
 	})
 	if err != nil {
@@ -195,7 +195,7 @@ func TestServerClosesClientWhenUpstreamDies(t *testing.T) {
 	upstream := startClosingUpstream(t)
 	defer upstream.close()
 	dir := t.TempDir()
-	_, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
+	proxyHostKey, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
 	st, err := store.Open(ctx, ":memory:")
 	if err != nil {
 		t.Fatalf("store.Open() error = %v", err)
@@ -242,7 +242,7 @@ func TestServerClosesClientWhenUpstreamDies(t *testing.T) {
 	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
 		User:            "alice",
 		Auth:            []ssh.AuthMethod{ssh.Password("alice")},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: ssh.FixedHostKey(proxyHostKey.PublicKey()),
 		Timeout:         5 * time.Second,
 	})
 	if err != nil {
@@ -286,7 +286,7 @@ func TestServeCancelStopsAcceptButFinalizesActiveSession(t *testing.T) {
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
 	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
 
-	server, err := NewServer(cfg, st, nil, nil)
+	server, err := NewServer(cfg, st, nil)
 	if err != nil {
 		t.Fatalf("NewServer() error = %v", err)
 	}

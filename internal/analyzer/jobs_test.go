@@ -62,7 +62,7 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	}
 	worker := Worker{
 		Queue:    queue,
-		Client:   OpenRouter{BaseURL: server.URL},
+		Client:   OpenAICompatibleClient{BaseURL: server.URL},
 		Logger:   StoreLogger{Store: st},
 		Sink:     StoreSink{Store: st},
 		WorkerID: "worker-1",
@@ -81,7 +81,7 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSession() error = %v", err)
 	}
-	if session.RiskLevel.String != string(RiskLow) || session.Confidence.String != "high" {
+	if session.RiskLevel.String != RiskLow.String() || session.Confidence.String != "high" {
 		t.Fatalf("session analysis = risk %#v confidence %#v", session.RiskLevel, session.Confidence)
 	}
 	events, err := st.ListAnalyzerEvents(ctx, 10)
@@ -109,7 +109,7 @@ func TestWorkerFailsJobOnProviderError(t *testing.T) {
 	}
 	worker := Worker{
 		Queue:    queue,
-		Client:   OpenRouter{BaseURL: server.URL},
+		Client:   OpenAICompatibleClient{BaseURL: server.URL},
 		Logger:   StoreLogger{Store: st},
 		WorkerID: "worker-1",
 	}
@@ -124,7 +124,7 @@ func TestWorkerFailsJobOnProviderError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(error sidecar) error = %v", err)
 	}
-	if !strings.Contains(string(body), "Status 502") {
+	if !strings.Contains(string(body), "status 502") {
 		t.Fatalf("error sidecar = %s", body)
 	}
 	row, err := st.ClaimAnalysisJob(ctx, store.ClaimAnalysisJobParams{

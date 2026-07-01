@@ -1,20 +1,19 @@
 package proxy
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"net"
 	"testing"
 	"time"
 
 	"charon/internal/config"
+	"charon/internal/testutil"
 
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/crypto/ssh"
 )
 
 func TestAuthenticatorAcceptsPublicKey(t *testing.T) {
-	signer := newSigner(t)
+	signer := testutil.NewSigner(t)
 	auth := newTestAuthenticator(t, []config.UserConfig{{
 		Username:       "alice",
 		AuthorizedKeys: []string{string(ssh.MarshalAuthorizedKey(signer.PublicKey()))},
@@ -46,8 +45,8 @@ func TestAuthenticatorAcceptsBcryptPassword(t *testing.T) {
 }
 
 func TestAuthenticatorDeniesPasswordAfterRejectedPublicKey(t *testing.T) {
-	rightSigner := newSigner(t)
-	wrongSigner := newSigner(t)
+	rightSigner := testutil.NewSigner(t)
+	wrongSigner := testutil.NewSigner(t)
 	auth := newTestAuthenticator(t, []config.UserConfig{{
 		Username:       "alice",
 		Password:       "secret",
@@ -61,8 +60,8 @@ func TestAuthenticatorDeniesPasswordAfterRejectedPublicKey(t *testing.T) {
 }
 
 func TestAuthenticatorFailedPublicKeyIsPerConnection(t *testing.T) {
-	rightSigner := newSigner(t)
-	wrongSigner := newSigner(t)
+	rightSigner := testutil.NewSigner(t)
+	wrongSigner := testutil.NewSigner(t)
 	auth := newTestAuthenticator(t, []config.UserConfig{{
 		Username:       "alice",
 		Password:       "secret",
@@ -100,7 +99,7 @@ func runAuthClientErr(t *testing.T, auth *Authenticator, username string, method
 	}
 	defer listener.Close()
 
-	hostSigner := newSigner(t)
+	hostSigner := testutil.NewSigner(t)
 	serverDone := make(chan error, 1)
 	go func() {
 		conn, err := listener.Accept()
@@ -131,7 +130,7 @@ func runAuthClientErr(t *testing.T, auth *Authenticator, username string, method
 	clientConfig := &ssh.ClientConfig{
 		User:            username,
 		Auth:            methods,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()),
 		Timeout:         5 * time.Second,
 	}
 	client, err := ssh.Dial("tcp", listener.Addr().String(), clientConfig)
@@ -151,17 +150,4 @@ func discardChannels(chans <-chan ssh.NewChannel) {
 	for ch := range chans {
 		ch.Reject(ssh.Prohibited, "no channels in auth test")
 	}
-}
-
-func newSigner(t *testing.T) ssh.Signer {
-	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("GenerateKey() error = %v", err)
-	}
-	signer, err := ssh.NewSignerFromKey(priv)
-	if err != nil {
-		t.Fatalf("NewSignerFromKey() error = %v", err)
-	}
-	return signer
 }

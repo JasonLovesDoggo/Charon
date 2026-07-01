@@ -52,7 +52,7 @@ func BenchmarkJobQueueClaimScaling(b *testing.B) {
 			b.ReportMetric(float64(workers), "workers")
 			b.ResetTimer()
 			var wg sync.WaitGroup
-			for worker := 0; worker < workers; worker++ {
+			for worker := range workers {
 				wg.Add(1)
 				go func(worker int) {
 					defer wg.Done()

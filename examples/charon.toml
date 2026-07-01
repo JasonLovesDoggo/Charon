@@ -36,7 +36,6 @@ redact = true
 [analysis.screener]
 model = "qwen/qwen3.6-flash"
 reasoning_effort = "low"
-run_on = "every_session"
 
 [analysis.investigator]
 model = "openai/gpt-5.5-20260423"

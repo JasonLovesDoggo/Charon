@@ -81,11 +81,11 @@ Charon uses an OpenAI-compatible chat completions API. The default endpoint is O
 provider = "openai_compatible"
 base_url = "https://openrouter.ai/api/v1"
 api_key_env = "CHARON_ANALYZER_API_KEY"
+redact = true
 
 [analysis.screener]
 model = "qwen/qwen3.6-flash"
 reasoning_effort = "low"
-run_on = "every_session"
 
 [analysis.investigator]
 model = "openai/gpt-5.5-20260423"
@@ -97,7 +97,7 @@ The screener receives the current session commands and static rule findings. The
 
 The example investigator slug comes from OpenRouter benchmark data checked on 2026-06-28, where `openai/gpt-5.5-20260423` ranked among the strongest intelligence and agentic options. Treat model IDs as deploy-time config; OpenAI-compatible providers change catalogs faster than proxy code should change.
 
-Some analyzer options are intentionally strict. `provider` must be `openai_compatible`, `redact` must remain true, and the current `run_on` values must match the supported screener/investigator flow. Unsupported values fail startup validation instead of being silently ignored.
+The only supported `analysis.investigator.run_on` values are `high_risk_or_clustered` and `disabled`. `provider` must be `openai_compatible`, and `redact` must remain `true`.
 
 ## Requester Correlation
 
