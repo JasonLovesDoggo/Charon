@@ -124,7 +124,7 @@ func TestWorkerFailsJobOnProviderError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(error sidecar) error = %v", err)
 	}
-	if !strings.Contains(string(body), "Status 502") {
+	if !strings.Contains(string(body), "status 502") {
 		t.Fatalf("error sidecar = %s", body)
 	}
 	row, err := st.ClaimAnalysisJob(ctx, store.ClaimAnalysisJobParams{

@@ -1,18 +1,15 @@
 package analyzer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"time"
-
-	openroutersdk "github.com/OpenRouterTeam/go-sdk"
-	"github.com/OpenRouterTeam/go-sdk/models/components"
-	"github.com/OpenRouterTeam/go-sdk/models/operations"
-	"github.com/OpenRouterTeam/go-sdk/optionalnullable"
-	"github.com/OpenRouterTeam/go-sdk/retry"
 )
 
 type Client interface {
@@ -60,11 +57,10 @@ func (c OpenRouter) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisR
 	if req.Model == "" {
 		return AnalysisResult{}, errors.New("analysis model is required")
 	}
-	client := c.client()
 	chatReq := chatRequest(req)
-	resp, err := client.Chat.Send(ctx, chatReq, nil)
+	resp, err := c.send(ctx, chatReq)
 	if err != nil {
-		return AnalysisResult{}, fmt.Errorf("openrouter chat completion: %w", err)
+		return AnalysisResult{}, fmt.Errorf("openai-compatible chat completion: %w", err)
 	}
 	content, err := chatContent(resp)
 	if err != nil {
@@ -77,64 +73,119 @@ func (c OpenRouter) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisR
 	return result, nil
 }
 
-func (c OpenRouter) client() *openroutersdk.OpenRouter {
-	baseURL := strings.TrimRight(c.BaseURL, "/")
-	opts := []openroutersdk.SDKOption{
-		openroutersdk.WithRetryConfig(retry.Config{Strategy: "none"}),
-	}
-	if baseURL != "" {
-		opts = append(opts, openroutersdk.WithServerURL(baseURL))
-	}
-	if c.APIKey != "" {
-		opts = append(opts, openroutersdk.WithSecurity(c.APIKey))
-	}
+func (c OpenRouter) send(ctx context.Context, chatReq chatCompletionRequest) (chatCompletionResponse, error) {
 	if c.Timeout > 0 {
-		opts = append(opts, openroutersdk.WithTimeout(c.Timeout))
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
+		defer cancel()
 	}
-	return openroutersdk.New(opts...)
+	var body bytes.Buffer
+	if err := json.NewEncoder(&body).Encode(chatReq); err != nil {
+		return chatCompletionResponse{}, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.chatCompletionsURL(), &body)
+	if err != nil {
+		return chatCompletionResponse{}, err
+	}
+	httpReq.Header.Set("Accept", "application/json")
+	httpReq.Header.Set("Content-Type", "application/json")
+	if c.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	resp, err := http.DefaultClient.Do(httpReq)
+	if err != nil {
+		return chatCompletionResponse{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return chatCompletionResponse{}, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var chatResp chatCompletionResponse
+	if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
+		return chatCompletionResponse{}, err
+	}
+	return chatResp, nil
 }
 
-func chatRequest(req AnalysisRequest) components.ChatRequest {
-	responseFormat := components.CreateResponseFormatJSONObject(components.FormatJSONObjectConfig{
-		Type: components.FormatJSONObjectConfigTypeJSONObject,
-	})
-	chatReq := components.ChatRequest{
-		Model: new(req.Model),
-		Messages: []components.ChatMessages{
-			components.CreateChatMessagesSystem(components.ChatSystemMessage{
-				Role:    components.ChatSystemMessageRoleSystem,
-				Content: components.CreateChatSystemMessageContentStr(systemPrompt),
-			}),
-			components.CreateChatMessagesUser(components.ChatUserMessage{
-				Role:    components.ChatUserMessageRoleUser,
-				Content: components.CreateChatUserMessageContentStr(userPrompt(req)),
-			}),
+func (c OpenRouter) chatCompletionsURL() string {
+	baseURL := strings.TrimRight(c.BaseURL, "/")
+	if baseURL == "" {
+		baseURL = defaultOpenAICompatibleBaseURL
+	}
+	return baseURL + "/chat/completions"
+}
+
+func chatRequest(req AnalysisRequest) chatCompletionRequest {
+	chatReq := chatCompletionRequest{
+		Model: req.Model,
+		Messages: []chatMessage{
+			{
+				Role:    chatRoleSystem,
+				Content: systemPrompt,
+			},
+			{
+				Role:    chatRoleUser,
+				Content: userPrompt(req),
+			},
 		},
-		ResponseFormat: &responseFormat,
+		ResponseFormat: responseFormat{
+			Type: responseFormatJSONObject,
+		},
 	}
 	if req.ReasoningEffort != "" {
-		effort := components.ChatRequestReasoningEffort(req.ReasoningEffort)
-		chatReq.ReasoningEffort = optionalnullable.From(&effort)
+		chatReq.ReasoningEffort = req.ReasoningEffort
 	}
 	return chatReq
 }
 
-func chatContent(resp *operations.SendChatCompletionRequestResponse) (string, error) {
-	if resp == nil || resp.ChatResult == nil {
-		return "", errors.New("analysis response has no chat result")
-	}
-	if len(resp.ChatResult.Choices) == 0 {
+func chatContent(resp chatCompletionResponse) (string, error) {
+	if len(resp.Choices) == 0 {
 		return "", errors.New("analysis response has no choices")
 	}
-	content, ok := resp.ChatResult.Choices[0].Message.Content.Get()
-	if !ok || content == nil {
+	content := resp.Choices[0].Message.Content
+	if content == "" {
 		return "", errors.New("analysis response choice has no content")
 	}
-	if content.Str == nil {
-		return "", errors.New("analysis response content is not text")
-	}
-	return *content.Str, nil
+	return content, nil
 }
+
+const defaultOpenAICompatibleBaseURL = "https://openrouter.ai/api/v1"
+
+type chatCompletionRequest struct {
+	ResponseFormat  responseFormat `json:"response_format"`
+	Model           string         `json:"model"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	Messages        []chatMessage  `json:"messages"`
+}
+
+type chatCompletionResponse struct {
+	Choices []chatCompletionChoice `json:"choices"`
+}
+
+type chatCompletionChoice struct {
+	Message chatMessage `json:"message"`
+}
+
+type chatMessage struct {
+	Role    chatRole `json:"role"`
+	Content string   `json:"content"`
+}
+
+type chatRole string
+
+const (
+	chatRoleSystem chatRole = "system"
+	chatRoleUser   chatRole = "user"
+)
+
+type responseFormat struct {
+	Type responseFormatType `json:"type"`
+}
+
+type responseFormatType string
+
+const responseFormatJSONObject responseFormatType = "json_object"
 
 const systemPrompt = `You assess SSH session command risk. Return only valid JSON with exactly these top-level keys: summary, risk_level, confidence, sensitive_data_observed, findings. risk_level must be one of none, low, medium, high, critical. confidence must be one of low, medium, high. sensitive_data_observed must be a string such as "none" or a concise description, never a boolean or array. findings must be an array of objects with rule_name, command, risk_level, categories, attack_techniques, and evidence. Preserve security-relevant facts for cross-session correlation.`
 
