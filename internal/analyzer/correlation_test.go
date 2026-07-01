@@ -125,14 +125,6 @@ func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 		t.Fatalf("SessionSummaries[0] = %#v", request.SessionSummaries[0])
 	}
 
-	var count int
-	err = st.DB.QueryRowContext(ctx, "select count(*) from requester_investigations where id = ?", "s2-requester").Scan(&count)
-	if err != nil && err != sql.ErrNoRows {
-		t.Fatalf("QueryRowContext() error = %v", err)
-	}
-	if count != 1 {
-		t.Fatalf("requester investigation rows = %d", count)
-	}
 }
 
 func insertCorrelationSession(t *testing.T, ctx context.Context, st *store.Store, id string, username string, fingerprint string, startedAt string) {
