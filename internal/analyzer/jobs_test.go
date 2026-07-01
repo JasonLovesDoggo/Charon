@@ -62,7 +62,7 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	}
 	worker := Worker{
 		Queue:    queue,
-		Client:   OpenRouter{BaseURL: server.URL},
+		Client:   OpenAICompatibleClient{BaseURL: server.URL},
 		Logger:   StoreLogger{Store: st},
 		Sink:     StoreSink{Store: st},
 		WorkerID: "worker-1",
@@ -109,7 +109,7 @@ func TestWorkerFailsJobOnProviderError(t *testing.T) {
 	}
 	worker := Worker{
 		Queue:    queue,
-		Client:   OpenRouter{BaseURL: server.URL},
+		Client:   OpenAICompatibleClient{BaseURL: server.URL},
 		Logger:   StoreLogger{Store: st},
 		WorkerID: "worker-1",
 	}

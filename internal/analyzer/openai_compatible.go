@@ -12,48 +12,13 @@ import (
 	"time"
 )
 
-type Client interface {
-	Analyze(ctx context.Context, req AnalysisRequest) (AnalysisResult, error)
-}
-
-type AnalysisRequest struct {
-	SessionID            string    `json:"session_id"`
-	Username             string    `json:"username"`
-	PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
-	Scope                string    `json:"scope,omitempty"`
-	Model                string    `json:"model"`
-	ReasoningEffort      string    `json:"reasoning_effort,omitempty"`
-	SummaryPath          string    `json:"summary_path,omitempty"`
-	Commands             []string  `json:"commands"`
-	RuleFindings         []Finding `json:"rule_findings"`
-	SessionSummaries     []Summary `json:"session_summaries,omitempty"`
-}
-
-type Summary struct {
-	SessionID            string    `json:"session_id"`
-	Username             string    `json:"username"`
-	PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
-	StartedAt            string    `json:"started_at"`
-	RiskLevel            RiskLevel `json:"risk_level,omitempty"`
-	SummaryJSON          string    `json:"summary_json"`
-	FactsJSON            string    `json:"facts_json"`
-}
-
-type AnalysisResult struct {
-	Summary               string    `json:"summary"`
-	RiskLevel             RiskLevel `json:"risk_level"`
-	Confidence            string    `json:"confidence"`
-	SensitiveDataObserved string    `json:"sensitive_data_observed"`
-	Findings              []Finding `json:"findings"`
-}
-
-type OpenRouter struct {
+type OpenAICompatibleClient struct {
 	BaseURL string
 	APIKey  string
 	Timeout time.Duration
 }
 
-func (c OpenRouter) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisResult, error) {
+func (c OpenAICompatibleClient) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisResult, error) {
 	if req.Model == "" {
 		return AnalysisResult{}, errors.New("analysis model is required")
 	}
@@ -73,7 +38,7 @@ func (c OpenRouter) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisR
 	return result, nil
 }
 
-func (c OpenRouter) send(ctx context.Context, chatReq chatCompletionRequest) (chatCompletionResponse, error) {
+func (c OpenAICompatibleClient) send(ctx context.Context, chatReq chatCompletionRequest) (chatCompletionResponse, error) {
 	if c.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
@@ -108,7 +73,7 @@ func (c OpenRouter) send(ctx context.Context, chatReq chatCompletionRequest) (ch
 	return chatResp, nil
 }
 
-func (c OpenRouter) chatCompletionsURL() string {
+func (c OpenAICompatibleClient) chatCompletionsURL() string {
 	baseURL := strings.TrimRight(c.BaseURL, "/")
 	if baseURL == "" {
 		baseURL = defaultOpenAICompatibleBaseURL
@@ -151,41 +116,6 @@ func chatContent(resp chatCompletionResponse) (string, error) {
 }
 
 const defaultOpenAICompatibleBaseURL = "https://openrouter.ai/api/v1"
-
-type chatCompletionRequest struct {
-	ResponseFormat  responseFormat `json:"response_format"`
-	Model           string         `json:"model"`
-	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
-	Messages        []chatMessage  `json:"messages"`
-}
-
-type chatCompletionResponse struct {
-	Choices []chatCompletionChoice `json:"choices"`
-}
-
-type chatCompletionChoice struct {
-	Message chatMessage `json:"message"`
-}
-
-type chatMessage struct {
-	Role    chatRole `json:"role"`
-	Content string   `json:"content"`
-}
-
-type chatRole string
-
-const (
-	chatRoleSystem chatRole = "system"
-	chatRoleUser   chatRole = "user"
-)
-
-type responseFormat struct {
-	Type responseFormatType `json:"type"`
-}
-
-type responseFormatType string
-
-const responseFormatJSONObject responseFormatType = "json_object"
 
 const systemPrompt = `You assess SSH session command risk. Return only valid JSON with exactly these top-level keys: summary, risk_level, confidence, sensitive_data_observed, findings. risk_level must be one of none, low, medium, high, critical. confidence must be one of low, medium, high. sensitive_data_observed must be a string such as "none" or a concise description, never a boolean or array. findings must be an array of objects with rule_name, command, risk_level, categories, attack_techniques, and evidence. Preserve security-relevant facts for cross-session correlation.`
 
