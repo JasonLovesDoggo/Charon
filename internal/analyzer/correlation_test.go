@@ -127,6 +127,36 @@ func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 
 }
 
+func TestEnqueueRequesterInvestigationSkipsDisabledInvestigator(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Defaults()
+	cfg.Analysis.Enabled = true
+	cfg.Analysis.Investigator.RunOn = "disabled"
+	cfg.Correlation.Enabled = true
+	err = EnqueueRequesterInvestigation(ctx, st, cfg.Analysis, cfg.Correlation, RequesterInvestigationInput{
+		SessionID: "s1",
+		Username:  "alice",
+		Risk:      RiskCritical,
+		EndedAt:   time.Date(2026, 6, 28, 17, 2, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("EnqueueRequesterInvestigation() error = %v", err)
+	}
+	_, ok, err := JobQueue{Store: st}.Claim(ctx, "test-worker", time.Minute)
+	if err != nil {
+		t.Fatalf("Claim() error = %v", err)
+	}
+	if ok {
+		t.Fatal("Claim() ok = true")
+	}
+}
+
 func insertCorrelationSession(t *testing.T, ctx context.Context, st *store.Store, id string, username string, fingerprint string, startedAt string) {
 	t.Helper()
 	err := st.CreateSession(ctx, store.CreateSessionParams{

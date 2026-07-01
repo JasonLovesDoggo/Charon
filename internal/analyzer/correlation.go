@@ -23,6 +23,9 @@ func EnqueueRequesterInvestigation(ctx context.Context, st *store.Store, analysi
 	if st == nil || !analysis.Enabled || !correlation.Enabled {
 		return nil
 	}
+	if analysis.Investigator.RunOn == "disabled" {
+		return nil
+	}
 	lookback, err := correlation.LookbackDuration()
 	if err != nil {
 		return fmt.Errorf("correlation lookback: %w", err)

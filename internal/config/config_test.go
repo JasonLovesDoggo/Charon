@@ -119,7 +119,7 @@ password = "demo"
 host_key_fingerprint = "SHA256:abc"
 
 [analysis]
-provider = "openai_compatible"
+unknown_option = "nope"
 
 [analysis.screener]
 run_on = "every_session"
@@ -135,7 +135,7 @@ password = "secret"
 	}
 	for _, want := range []string{
 		"unknown config keys",
-		"analysis.provider",
+		"analysis.unknown_option",
 		"analysis.screener.run_on",
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -233,13 +233,23 @@ func TestValidateRejectsUnknownRiskLevels(t *testing.T) {
 func TestValidateRejectsBrokenAnalysisLimits(t *testing.T) {
 	cfg := validTestConfig()
 	cfg.Analysis.MaxTranscriptBytes = 0
+	cfg.Analysis.Provider = "native"
+	cfg.Analysis.Redact = false
+	cfg.Analysis.Investigator.RunOn = "every_session"
 
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("Validate() error = nil")
 	}
-	if !strings.Contains(err.Error(), "analysis.max_transcript_bytes") {
-		t.Fatalf("Validate() error = %v", err)
+	for _, want := range []string{
+		"analysis.max_transcript_bytes",
+		"analysis.provider",
+		"analysis.redact=false",
+		"analysis.investigator.run_on",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Validate() error = %v, missing %q", err, want)
+		}
 	}
 }
 
