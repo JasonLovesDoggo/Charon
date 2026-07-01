@@ -190,10 +190,7 @@ const responseFormatJSONObject responseFormatType = "json_object"
 const systemPrompt = `You assess SSH session command risk. Return only valid JSON with exactly these top-level keys: summary, risk_level, confidence, sensitive_data_observed, findings. risk_level must be one of none, low, medium, high, critical. confidence must be one of low, medium, high. sensitive_data_observed must be a string such as "none" or a concise description, never a boolean or array. findings must be an array of objects with rule_name, command, risk_level, categories, attack_techniques, and evidence. Preserve security-relevant facts for cross-session correlation.`
 
 func userPrompt(req AnalysisRequest) string {
-	redactedCommands := make([]string, 0, len(req.Commands))
-	for _, command := range req.Commands {
-		redactedCommands = append(redactedCommands, Redact(command))
-	}
+	commands := redactedCommands(req.Commands)
 	payload := struct {
 		SessionID            string    `json:"session_id"`
 		Username             string    `json:"username"`
@@ -208,7 +205,7 @@ func userPrompt(req AnalysisRequest) string {
 		Username:             req.Username,
 		PublicKeyFingerprint: req.PublicKeyFingerprint,
 		Scope:                req.Scope,
-		Commands:             redactedCommands,
+		Commands:             commands,
 		RuleFindings:         RedactFindings(req.RuleFindings),
 		SessionSummaries:     req.SessionSummaries,
 		Instructions:         "For session scope, summarize commands, touched files, remote hosts, accounts, privilege changes, data movement, and evidence. For requester_investigation scope, include source session IDs, shared username/key evidence, a timeline, escalation links across sessions, and aggregate risk. Preserve concrete facts needed for later correlation. Do not invent facts.",
