@@ -18,13 +18,16 @@ import (
 )
 
 type Server struct {
-	hostSigner    ssh.Signer
-	authenticator *Authenticator
-	store         *store.Store
-	logger        *slog.Logger
-	rules         []analyzer.Rule
-	cfg           config.Config
+	hostSigner             ssh.Signer
+	authenticator          *Authenticator
+	store                  *store.Store
+	logger                 *slog.Logger
+	rules                  []analyzer.Rule
+	cfg                    config.Config
+	clientHandshakeTimeout time.Duration
 }
+
+const defaultClientHandshakeTimeout = 30 * time.Second
 
 func NewServer(cfg config.Config, st *store.Store, logger *slog.Logger) (*Server, error) {
 	authenticator, err := NewAuthenticator(cfg.Users)
@@ -43,12 +46,13 @@ func NewServer(cfg config.Config, st *store.Store, logger *slog.Logger) (*Server
 		logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	}
 	return &Server{
-		cfg:           cfg,
-		authenticator: authenticator,
-		hostSigner:    hostSigner,
-		store:         st,
-		rules:         rules,
-		logger:        logger,
+		cfg:                    cfg,
+		authenticator:          authenticator,
+		hostSigner:             hostSigner,
+		store:                  st,
+		rules:                  rules,
+		logger:                 logger,
+		clientHandshakeTimeout: defaultClientHandshakeTimeout,
 	}, nil
 }
 
@@ -97,12 +101,24 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	}
 	serverConfig.AddHostKey(s.hostSigner)
 
+	if s.clientHandshakeTimeout > 0 {
+		if err := conn.SetDeadline(time.Now().Add(s.clientHandshakeTimeout)); err != nil {
+			s.logger.Error("set client ssh handshake deadline failed", "remote", conn.RemoteAddr().String(), "err", err)
+			return
+		}
+	}
 	clientConn, channels, requests, err := ssh.NewServerConn(conn, serverConfig)
 	if err != nil {
 		s.logger.Info("client ssh handshake failed", "remote", conn.RemoteAddr().String(), "err", err)
 		return
 	}
 	defer clientConn.Close()
+	if s.clientHandshakeTimeout > 0 {
+		if err := conn.SetDeadline(time.Time{}); err != nil {
+			s.logger.Error("clear client ssh handshake deadline failed", "remote", conn.RemoteAddr().String(), "err", err)
+			return
+		}
+	}
 
 	startedAt := time.Now().UTC()
 	username := clientConn.User()

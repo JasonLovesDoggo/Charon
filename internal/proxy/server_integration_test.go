@@ -323,6 +323,56 @@ func TestServeCancelStopsAcceptButFinalizesActiveSession(t *testing.T) {
 	}
 }
 
+func TestServeCancelStopsAfterStalledClientHandshake(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := t.TempDir()
+	_, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
+	cfg := config.Defaults()
+	cfg.Listen.HostKeyPath = proxyHostKeyPath
+	cfg.Logs.Directory = dir
+	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+
+	server, err := NewServer(cfg, nil, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	server.clientHandshakeTimeout = 100 * time.Millisecond
+	base, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	listener := &acceptNotifyListener{
+		Listener: base,
+		accepted: make(chan struct{}, 1),
+	}
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- server.Serve(ctx, listener)
+	}()
+
+	client, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatalf("DialTimeout() error = %v", err)
+	}
+	defer client.Close()
+	select {
+	case <-listener.accepted:
+	case <-time.After(time.Second):
+		t.Fatal("server did not accept stalled client")
+	}
+	cancel()
+
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve() error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Serve() did not stop after stalled handshake deadline")
+	}
+}
+
 type execUpstream struct {
 	hostKey ssh.Signer
 	events  chan string
@@ -522,6 +572,22 @@ func waitForStartedSession(t *testing.T, ctx context.Context, st *store.Store) s
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+type acceptNotifyListener struct {
+	net.Listener
+	accepted chan struct{}
+}
+
+func (l *acceptNotifyListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		select {
+		case l.accepted <- struct{}{}:
+		default:
+		}
+	}
+	return conn, err
 }
 
 func collectEvents(t *testing.T, events <-chan string, want int) map[string]bool {
