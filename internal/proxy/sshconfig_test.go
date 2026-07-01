@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"charon/internal/config"
+	"charon/internal/testutil"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 func TestPinnedHostKeyCallbackAcceptsMatchingFingerprint(t *testing.T) {
-	signer := newSigner(t)
+	signer := testutil.NewSigner(t)
 	cb, err := upstreamHostKeyCallback(config.UpstreamConfig{
 		HostKeyFingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
 	})
@@ -28,19 +29,19 @@ func TestPinnedHostKeyCallbackAcceptsMatchingFingerprint(t *testing.T) {
 
 func TestPinnedHostKeyCallbackRejectsMismatch(t *testing.T) {
 	cb, err := upstreamHostKeyCallback(config.UpstreamConfig{
-		HostKeyFingerprint: ssh.FingerprintSHA256(newSigner(t).PublicKey()),
+		HostKeyFingerprint: ssh.FingerprintSHA256(testutil.NewSigner(t).PublicKey()),
 	})
 	if err != nil {
 		t.Fatalf("upstreamHostKeyCallback() error = %v", err)
 	}
 
-	if err := cb("upstream:22", &net.TCPAddr{}, newSigner(t).PublicKey()); err == nil {
+	if err := cb("upstream:22", &net.TCPAddr{}, testutil.NewSigner(t).PublicKey()); err == nil {
 		t.Fatal("HostKeyCallback() error = nil")
 	}
 }
 
 func TestKnownHostsCallbackAcceptsMatchingHost(t *testing.T) {
-	signer := newSigner(t)
+	signer := testutil.NewSigner(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "known_hosts")
 	line := knownhosts.Line([]string{"[upstream.test]:2222"}, signer.PublicKey())
