@@ -57,7 +57,6 @@ type ForwardingConfig struct {
 type AnalysisConfig struct {
 	Screener                AnalysisModelConfig `toml:"screener"`
 	Investigator            AnalysisModelConfig `toml:"investigator"`
-	Provider                string              `toml:"provider"`
 	BaseURL                 string              `toml:"base_url"`
 	APIKeyEnv               string              `toml:"api_key_env"`
 	Timeout                 string              `toml:"timeout"`
@@ -65,14 +64,12 @@ type AnalysisConfig struct {
 	StaticRules             []StaticRuleConfig  `toml:"static_rules"`
 	MaxTranscriptBytes      int64               `toml:"max_transcript_bytes"`
 	Workers                 int                 `toml:"workers"`
-	Redact                  bool                `toml:"redact"`
 	Enabled                 bool                `toml:"enabled"`
 }
 
 type AnalysisModelConfig struct {
 	Model           string `toml:"model"`
 	ReasoningEffort string `toml:"reasoning_effort"`
-	RunOn           string `toml:"run_on"`
 }
 
 type StaticRuleConfig struct {
@@ -126,23 +123,19 @@ func Defaults() Config {
 			Port: 22,
 		},
 		Analysis: AnalysisConfig{
-			Provider:                "openai_compatible",
 			BaseURL:                 "https://openrouter.ai/api/v1",
 			APIKeyEnv:               "CHARON_ANALYZER_API_KEY",
 			Timeout:                 "30s",
 			Workers:                 1,
 			BackpressureLogInterval: "30s",
 			MaxTranscriptBytes:      200000,
-			Redact:                  true,
 			Screener: AnalysisModelConfig{
 				Model:           "qwen/qwen3.6-flash",
 				ReasoningEffort: "low",
-				RunOn:           "every_session",
 			},
 			Investigator: AnalysisModelConfig{
 				Model:           "openai/gpt-5.5-20260423",
 				ReasoningEffort: "high",
-				RunOn:           "high_risk_or_clustered",
 			},
 		},
 		Correlation: CorrelationConfig{
@@ -210,20 +203,8 @@ func (c Config) Validate() error {
 	if c.Analysis.Workers < 1 {
 		errs = append(errs, errors.New("analysis.workers must be at least 1"))
 	}
-	if c.Analysis.Provider != "openai_compatible" {
-		errs = append(errs, fmt.Errorf("analysis.provider %q is invalid", c.Analysis.Provider))
-	}
 	if c.Analysis.MaxTranscriptBytes < 1 {
 		errs = append(errs, errors.New("analysis.max_transcript_bytes must be at least 1"))
-	}
-	if !c.Analysis.Redact {
-		errs = append(errs, errors.New("analysis.redact=false is not supported"))
-	}
-	if c.Analysis.Screener.RunOn != "every_session" {
-		errs = append(errs, fmt.Errorf("analysis.screener.run_on %q is invalid", c.Analysis.Screener.RunOn))
-	}
-	if c.Analysis.Investigator.RunOn != "high_risk_or_clustered" {
-		errs = append(errs, fmt.Errorf("analysis.investigator.run_on %q is invalid", c.Analysis.Investigator.RunOn))
 	}
 	if c.Correlation.MaxSessionsPerRequester < 1 {
 		errs = append(errs, errors.New("correlation.max_sessions_per_requester must be at least 1"))
