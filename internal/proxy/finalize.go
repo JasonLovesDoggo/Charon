@@ -33,27 +33,17 @@ func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedA
 		s.logger.Error("write command sidecar failed", "session", state.id, "err", err)
 	}
 	s.persistSessionFacts(ctx, state, endedAt, commandFacts, redactedCommands, redactedFindings, risk, commandLogPath)
-	if err := analyzer.EnqueueRequesterInvestigation(ctx, s.store, s.cfg.Analysis, s.cfg.Correlation, analyzer.RequesterInvestigationInput{
-		SessionID:            state.id,
-		Username:             state.username,
-		PublicKeyFingerprint: state.publicKeyFingerprint,
-		Risk:                 risk,
-		EndedAt:              endedAt,
-		SummaryPath:          sidecarPath(state.rawLogPath, "requester.llm.summary.json"),
-	}); err != nil {
-		s.logger.Error("enqueue requester investigation failed", "session", state.id, "err", err)
-	}
 	if s.store != nil && s.cfg.Analysis.Enabled {
 		if err := s.enqueueAnalysisJob(ctx, analyzer.AnalysisRequest{
 			SessionID:            state.id,
 			Username:             state.username,
 			PublicKeyFingerprint: state.publicKeyFingerprint,
 			Scope:                analyzer.ScopeSession,
+			EndedAt:              endedAt.Format(time.RFC3339Nano),
 			Commands:             limitStringsBytes(redactedCommands, s.cfg.Analysis.MaxTranscriptBytes),
 			RuleFindings:         redactedFindings,
-			Model:                s.cfg.Analysis.Screener.Model,
-			ReasoningEffort:      s.cfg.Analysis.Screener.ReasoningEffort,
 			SummaryPath:          sidecarPath(state.rawLogPath, "llm.summary.json"),
+			RequesterSummaryPath: sidecarPath(state.rawLogPath, "requester.llm.summary.json"),
 		}); err != nil {
 			s.logger.Error("enqueue analysis job failed", "session", state.id, "err", err)
 		}

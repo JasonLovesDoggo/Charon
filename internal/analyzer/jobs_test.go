@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"charon/internal/config"
 	"charon/internal/store"
 )
 
@@ -93,6 +94,71 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	}
 }
 
+func TestWorkerEnqueuesRequesterInvestigationAfterSessionAnalysis(t *testing.T) {
+	ctx := context.Background()
+	st := openAnalyzerStore(t, ctx)
+	defer st.Close()
+	insertCorrelationSession(t, ctx, st, "s1", "alice", "SHA256:key-a", "2026-06-28T17:00:00Z")
+	insertCorrelationSession(t, ctx, st, "s2", "alice", "SHA256:key-a", "2026-06-28T17:01:00Z")
+	if err := st.UpsertSessionSummary(ctx, store.UpsertSessionSummaryParams{
+		SessionID:   "s1",
+		SummaryJson: `{"summary":"listed files"}`,
+		FactsJson:   `{"commands":["ls"]}`,
+		CreatedAt:   "2026-06-28T17:02:00Z",
+	}); err != nil {
+		t.Fatalf("UpsertSessionSummary() error = %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"summary\":\"ok\",\"risk_level\":\"low\",\"confidence\":\"high\",\"sensitive_data_observed\":\"none\",\"findings\":[]}"}}]}`))
+	}))
+	defer server.Close()
+
+	queue := JobQueue{Store: st}
+	if err := queue.Enqueue(ctx, AnalysisRequest{
+		SessionID:            "s2",
+		Username:             "alice",
+		PublicKeyFingerprint: "SHA256:key-a",
+		Scope:                ScopeSession,
+		EndedAt:              "2026-06-28T17:03:00Z",
+		SummaryPath:          filepath.Join(t.TempDir(), "s2.summary.json"),
+	}); err != nil {
+		t.Fatalf("Enqueue() error = %v", err)
+	}
+	cfg := config.Defaults()
+	cfg.Analysis.Enabled = true
+	cfg.Correlation.Enabled = true
+	worker := Worker{
+		Queue:       queue,
+		Client:      OpenAICompatibleClient{BaseURL: server.URL},
+		Logger:      StoreLogger{Store: st},
+		Sink:        StoreSink{Store: st},
+		WorkerID:    "worker-1",
+		Analysis:    cfg.Analysis,
+		Correlation: cfg.Correlation,
+	}
+	ran, err := worker.RunOnce(ctx)
+	if err != nil {
+		t.Fatalf("RunOnce() error = %v", err)
+	}
+	if !ran {
+		t.Fatal("RunOnce() ran = false")
+	}
+	job, ok, err := queue.Claim(ctx, "worker-2", time.Minute)
+	if err != nil {
+		t.Fatalf("Claim(requester) error = %v", err)
+	}
+	if !ok {
+		t.Fatal("Claim(requester) ok = false")
+	}
+	if job.Request.Scope != ScopeRequesterInvestigation {
+		t.Fatalf("Scope = %q", job.Request.Scope)
+	}
+	if len(job.Request.SessionSummaries) != 2 {
+		t.Fatalf("SessionSummaries = %#v", job.Request.SessionSummaries)
+	}
+}
+
 func TestWorkerFailsJobOnProviderError(t *testing.T) {
 	ctx := context.Background()
 	st := openAnalyzerStore(t, ctx)
@@ -169,10 +235,9 @@ func TestStoreSinkUpdatesRequesterInvestigation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SaveAnalysisResult() error = %v", err)
 	}
-	var summaryJSON string
-	err = st.DB.QueryRowContext(ctx, "select summary_json from requester_investigations where id = ?", "s1-requester").Scan(&summaryJSON)
+	summaryJSON, err := st.RequesterInvestigationSummary(ctx, "s1-requester")
 	if err != nil {
-		t.Fatalf("QueryRowContext(investigation) error = %v", err)
+		t.Fatalf("RequesterInvestigationSummary() error = %v", err)
 	}
 	if !strings.Contains(summaryJSON, "clustered behavior") {
 		t.Fatalf("summary_json = %s", summaryJSON)

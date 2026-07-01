@@ -127,7 +127,7 @@ func TestEnqueueRequesterInvestigationUsesStoredSummaries(t *testing.T) {
 
 }
 
-func TestEnqueueRequesterInvestigationSkipsDisabledInvestigator(t *testing.T) {
+func TestEnqueueRequesterInvestigationSkipsDisabledCorrelation(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")
 	if err != nil {
@@ -137,8 +137,7 @@ func TestEnqueueRequesterInvestigationSkipsDisabledInvestigator(t *testing.T) {
 
 	cfg := config.Defaults()
 	cfg.Analysis.Enabled = true
-	cfg.Analysis.Investigator.RunOn = "disabled"
-	cfg.Correlation.Enabled = true
+	cfg.Correlation.Enabled = false
 	err = EnqueueRequesterInvestigation(ctx, st, cfg.Analysis, cfg.Correlation, RequesterInvestigationInput{
 		SessionID: "s1",
 		Username:  "alice",

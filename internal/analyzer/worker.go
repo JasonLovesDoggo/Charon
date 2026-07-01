@@ -2,16 +2,21 @@ package analyzer
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"time"
+
+	"charon/internal/config"
 )
 
 type Worker struct {
 	Queue              JobQueue
-	Client             Client
+	Client             OpenAICompatibleClient
 	Logger             EventLogger
 	Sink               ResultSink
+	Analysis           config.AnalysisConfig
+	Correlation        config.CorrelationConfig
 	Log                *slog.Logger
 	Now                func() time.Time
 	WorkerID           string
@@ -61,11 +66,8 @@ func (w Worker) RunOnce(ctx context.Context) (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
-	result, err := w.Client.Analyze(ctx, job.Request)
+	req, err := w.prepareRequest(job.Request)
 	if err != nil {
-		if job.Request.SummaryPath != "" {
-			writeAtomic(job.Request.SummaryPath+".error.json", []byte(jsonPayload(map[string]string{"error": err.Error()})+"\n"))
-		}
 		_ = w.Queue.Fail(ctx, job, err)
 		w.logEvent(ctx, Event{
 			SessionID:   job.Request.SessionID,
@@ -74,29 +76,105 @@ func (w Worker) RunOnce(ctx context.Context) (bool, error) {
 		})
 		return true, nil
 	}
-	if job.Request.SummaryPath != "" {
-		writeAtomic(job.Request.SummaryPath, []byte(jsonPayload(result)+"\n"))
+	result, err := w.Client.Analyze(ctx, req)
+	if err != nil {
+		if req.SummaryPath != "" {
+			writeAtomic(req.SummaryPath+".error.json", []byte(jsonPayload(map[string]string{"error": err.Error()})+"\n"))
+		}
+		_ = w.Queue.Fail(ctx, job, err)
+		w.logEvent(ctx, Event{
+			SessionID:   req.SessionID,
+			Event:       "analysis_failed",
+			PayloadJSON: jsonPayload(map[string]string{"error": err.Error()}),
+		})
+		return true, nil
+	}
+	if req.SummaryPath != "" {
+		writeAtomic(req.SummaryPath, []byte(jsonPayload(result)+"\n"))
 	}
 	if w.Sink != nil {
-		if err := w.Sink.SaveAnalysisResult(ctx, job.Request, result); err != nil {
+		if err := w.Sink.SaveAnalysisResult(ctx, req, result); err != nil {
 			_ = w.Queue.Fail(ctx, job, err)
 			w.logEvent(ctx, Event{
-				SessionID:   job.Request.SessionID,
+				SessionID:   req.SessionID,
 				Event:       "analysis_result_persist_failed",
 				PayloadJSON: jsonPayload(map[string]string{"error": err.Error()}),
 			})
 			return true, nil
 		}
 	}
+	if err := w.enqueueRequesterInvestigation(ctx, req, result); err != nil {
+		_ = w.Queue.Fail(ctx, job, err)
+		w.logEvent(ctx, Event{
+			SessionID:   req.SessionID,
+			Event:       "requester_investigation_enqueue_failed",
+			PayloadJSON: jsonPayload(map[string]string{"error": err.Error()}),
+		})
+		return true, nil
+	}
 	if err := w.Queue.Complete(ctx, job.Row.ID); err != nil {
 		return true, err
 	}
 	w.logEvent(ctx, Event{
-		SessionID:   job.Request.SessionID,
+		SessionID:   req.SessionID,
 		Event:       "analysis_completed",
 		PayloadJSON: jsonPayload(result),
 	})
 	return true, nil
+}
+
+func (w Worker) prepareRequest(req AnalysisRequest) (AnalysisRequest, error) {
+	if req.Scope == "" {
+		req.Scope = ScopeSession
+	}
+	switch req.Scope {
+	case ScopeSession:
+		if req.Model == "" {
+			req.Model = w.Analysis.Screener.Model
+		}
+		if req.ReasoningEffort == "" {
+			req.ReasoningEffort = w.Analysis.Screener.ReasoningEffort
+		}
+	case ScopeRequesterInvestigation:
+		if req.Model == "" {
+			req.Model = w.Analysis.Investigator.Model
+		}
+		if req.ReasoningEffort == "" {
+			req.ReasoningEffort = w.Analysis.Investigator.ReasoningEffort
+		}
+	default:
+		return AnalysisRequest{}, fmt.Errorf("analysis scope %q is invalid", req.Scope)
+	}
+	if req.Model == "" {
+		return AnalysisRequest{}, fmt.Errorf("analysis model is required for %s", req.Scope)
+	}
+	return req, nil
+}
+
+func (w Worker) enqueueRequesterInvestigation(ctx context.Context, req AnalysisRequest, result AnalysisResult) error {
+	if req.Scope != ScopeSession {
+		return nil
+	}
+	now := time.Now
+	if w.Now != nil {
+		now = w.Now
+	}
+	endedAt := now().UTC()
+	if req.EndedAt != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, req.EndedAt)
+		if err != nil {
+			return fmt.Errorf("parse analysis ended_at: %w", err)
+		}
+		endedAt = parsed
+	}
+	return EnqueueRequesterInvestigation(ctx, w.Queue.Store, w.Analysis, w.Correlation, RequesterInvestigationInput{
+		SessionID:            req.SessionID,
+		Username:             req.Username,
+		PublicKeyFingerprint: req.PublicKeyFingerprint,
+		Risk:                 result.RiskLevel,
+		EndedAt:              endedAt,
+		SummaryPath:          req.RequesterSummaryPath,
+	})
 }
 
 func (w Worker) logBacklog(ctx context.Context, lastReady int64) int64 {

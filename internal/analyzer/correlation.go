@@ -2,7 +2,6 @@ package analyzer
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -20,10 +19,7 @@ type RequesterInvestigationInput struct {
 }
 
 func EnqueueRequesterInvestigation(ctx context.Context, st *store.Store, analysis config.AnalysisConfig, correlation config.CorrelationConfig, input RequesterInvestigationInput) error {
-	if st == nil || !analysis.Enabled || !correlation.Enabled {
-		return nil
-	}
-	if analysis.Investigator.RunOn == "disabled" {
+	if st == nil || !correlation.Enabled {
 		return nil
 	}
 	lookback, err := correlation.LookbackDuration()
@@ -66,7 +62,7 @@ func EnqueueRequesterInvestigation(ctx context.Context, st *store.Store, analysi
 			FactsJSON:            summary.FactsJson,
 		})
 	}
-	insertErr := st.InsertRequesterInvestigation(ctx, store.InsertRequesterInvestigationParams{
+	investigation := store.InsertRequesterInvestigationParams{
 		ID:                       investigationID,
 		JoinUsername:             nullString(input.Username),
 		JoinPublicKeyFingerprint: nullString(input.PublicKeyFingerprint),
@@ -80,8 +76,8 @@ func EnqueueRequesterInvestigation(ctx context.Context, st *store.Store, analysi
 			"source_session_count": len(sourceIDs),
 		}),
 		CreatedAt: input.EndedAt.Format(time.RFC3339Nano),
-	})
-	enqueueErr := JobQueue{Store: st}.Enqueue(ctx, AnalysisRequest{
+	}
+	req := AnalysisRequest{
 		SessionID:            investigationID,
 		Username:             input.Username,
 		PublicKeyFingerprint: input.PublicKeyFingerprint,
@@ -90,8 +86,8 @@ func EnqueueRequesterInvestigation(ctx context.Context, st *store.Store, analysi
 		Model:                analysis.Investigator.Model,
 		ReasoningEffort:      analysis.Investigator.ReasoningEffort,
 		SummaryPath:          input.SummaryPath,
-	})
-	return errors.Join(insertErr, enqueueErr)
+	}
+	return JobQueue{Store: st}.EnqueueRequesterInvestigation(ctx, investigation, req)
 }
 
 func ShouldInvestigateRequester(risk RiskLevel, summaryCount int, threshold string) bool {

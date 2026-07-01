@@ -38,7 +38,7 @@ func run(ctx context.Context, args []string) error {
 	if *configPath == "" {
 		return fmt.Errorf("missing -config")
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.LoadAnalyzer(*configPath)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -81,6 +81,8 @@ func run(ctx context.Context, args []string) error {
 			},
 			Logger:             analyzer.StoreLogger{Store: st},
 			Sink:               analyzer.StoreSink{Store: st},
+			Analysis:           cfg.Analysis,
+			Correlation:        cfg.Correlation,
 			Log:                logger,
 			WorkerID:           id,
 			LeaseDuration:      timeout + 30*time.Second,

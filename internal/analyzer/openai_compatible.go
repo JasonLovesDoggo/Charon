@@ -86,16 +86,16 @@ func chatRequest(req AnalysisRequest) chatCompletionRequest {
 		Model: req.Model,
 		Messages: []chatMessage{
 			{
-				Role:    chatRoleSystem,
+				Role:    "system",
 				Content: systemPrompt,
 			},
 			{
-				Role:    chatRoleUser,
+				Role:    "user",
 				Content: userPrompt(req),
 			},
 		},
 		ResponseFormat: responseFormat{
-			Type: responseFormatJSONObject,
+			Type: "json_object",
 		},
 	}
 	if req.ReasoningEffort != "" {

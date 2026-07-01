@@ -27,6 +27,22 @@ type Job struct {
 }
 
 func (q JobQueue) Enqueue(ctx context.Context, req AnalysisRequest) error {
+	params, err := q.jobParams(req)
+	if err != nil {
+		return err
+	}
+	return q.Store.InsertAnalysisJob(ctx, params)
+}
+
+func (q JobQueue) EnqueueRequesterInvestigation(ctx context.Context, investigation store.InsertRequesterInvestigationParams, req AnalysisRequest) error {
+	params, err := q.jobParams(req)
+	if err != nil {
+		return err
+	}
+	return q.Store.InsertRequesterInvestigationJob(ctx, investigation, params)
+}
+
+func (q JobQueue) jobParams(req AnalysisRequest) (store.InsertAnalysisJobParams, error) {
 	scope := req.Scope
 	if scope == "" {
 		scope = ScopeSession
@@ -34,14 +50,14 @@ func (q JobQueue) Enqueue(ctx context.Context, req AnalysisRequest) error {
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return err
+		return store.InsertAnalysisJobParams{}, err
 	}
 	now := utcNow(q.Now)
 	maxAttempts := q.MaxAttempts
 	if maxAttempts < 1 {
 		maxAttempts = 5
 	}
-	return q.Store.InsertAnalysisJob(ctx, store.InsertAnalysisJobParams{
+	return store.InsertAnalysisJobParams{
 		ID:          JobID(req),
 		Scope:       scope,
 		SessionID:   req.SessionID,
@@ -50,7 +66,7 @@ func (q JobQueue) Enqueue(ctx context.Context, req AnalysisRequest) error {
 		NextRunAt:   now,
 		CreatedAt:   now,
 		UpdatedAt:   now,
-	})
+	}, nil
 }
 
 func (q JobQueue) Claim(ctx context.Context, workerID string, lease time.Duration) (Job, bool, error) {

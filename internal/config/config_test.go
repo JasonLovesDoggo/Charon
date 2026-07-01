@@ -61,13 +61,55 @@ password = "secret"
 func TestLoadShippedExamples(t *testing.T) {
 	for _, path := range []string{
 		"../../examples/charon.toml",
-		"../../examples/charon.analysis.toml",
 	} {
 		t.Run(path, func(t *testing.T) {
 			if _, err := Load(path); err != nil {
 				t.Fatalf("Load(%q) error = %v", path, err)
 			}
 		})
+	}
+}
+
+func TestLoadAnalyzerConfigDoesNotRequireProxyConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "charon.toml")
+	writeConfig(t, path, `
+log_style = "text"
+
+[database]
+path = "/data/charon.db"
+
+[analysis]
+enabled = true
+provider = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "CHARON_ANALYZER_API_KEY"
+timeout = "30s"
+workers = 1
+backpressure_log_interval = "30s"
+max_transcript_bytes = 200000
+redact = true
+
+[analysis.screener]
+model = "qwen/qwen3.6-flash"
+reasoning_effort = "low"
+
+[analysis.investigator]
+model = "openai/gpt-5.5-20260423"
+reasoning_effort = "high"
+
+[correlation]
+enabled = true
+lookback = "7d"
+max_sessions_per_requester = 50
+min_risk_for_investigation = "medium"
+`)
+
+	if _, err := LoadAnalyzer(path); err != nil {
+		t.Fatalf("LoadAnalyzer() error = %v", err)
+	}
+	if _, err := LoadProxy(path); err == nil {
+		t.Fatal("LoadProxy() error = nil")
 	}
 }
 
@@ -235,7 +277,6 @@ func TestValidateRejectsBrokenAnalysisLimits(t *testing.T) {
 	cfg.Analysis.MaxTranscriptBytes = 0
 	cfg.Analysis.Provider = "native"
 	cfg.Analysis.Redact = false
-	cfg.Analysis.Investigator.RunOn = "every_session"
 
 	err := cfg.Validate()
 	if err == nil {
@@ -245,7 +286,6 @@ func TestValidateRejectsBrokenAnalysisLimits(t *testing.T) {
 		"analysis.max_transcript_bytes",
 		"analysis.provider",
 		"analysis.redact=false",
-		"analysis.investigator.run_on",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("Validate() error = %v, missing %q", err, want)

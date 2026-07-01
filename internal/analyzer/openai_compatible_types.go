@@ -16,21 +16,10 @@ type chatCompletionChoice struct {
 }
 
 type chatMessage struct {
-	Role    chatRole `json:"role"`
-	Content string   `json:"content"`
+	Role    string `json:"role"`
+	Content string `json:"content"`
 }
-
-type chatRole string
-
-const (
-	chatRoleSystem chatRole = "system"
-	chatRoleUser   chatRole = "user"
-)
 
 type responseFormat struct {
-	Type responseFormatType `json:"type"`
+	Type string `json:"type"`
 }
-
-type responseFormatType string
-
-const responseFormatJSONObject responseFormatType = "json_object"

@@ -42,12 +42,16 @@ Mounts:
 
 The Compose lab generates throwaway host keys inside Docker volumes. Real deployments should mount their own proxy host key and upstream `known_hosts` file.
 
-Use [examples/charon.analysis.toml](/Users/json/Projects/personal/Charon/examples/charon.analysis.toml) as a starting point for OpenAI-compatible analyzer deployments.
+Use [examples/charon.toml](/Users/json/Projects/personal/Charon/examples/charon.toml) as the canonical config. To run analyzer workers, set:
+
+```toml
+[analysis]
+enabled = true
+```
 
 To run the analyzer sidecar in the lab:
 
 ```bash
-CHARON_CONFIG=./examples/charon.analysis.toml \
 CHARON_ANALYZER_API_KEY=... \
 docker compose --profile analysis up --build
 ```

@@ -56,7 +56,7 @@ type ForwardingConfig struct {
 
 type AnalysisConfig struct {
 	Screener                AnalysisModelConfig `toml:"screener"`
-	Investigator            InvestigatorConfig  `toml:"investigator"`
+	Investigator            AnalysisModelConfig `toml:"investigator"`
 	Provider                string              `toml:"provider"`
 	BaseURL                 string              `toml:"base_url"`
 	APIKeyEnv               string              `toml:"api_key_env"`
@@ -72,12 +72,6 @@ type AnalysisConfig struct {
 type AnalysisModelConfig struct {
 	Model           string `toml:"model"`
 	ReasoningEffort string `toml:"reasoning_effort"`
-}
-
-type InvestigatorConfig struct {
-	Model           string `toml:"model"`
-	ReasoningEffort string `toml:"reasoning_effort"`
-	RunOn           string `toml:"run_on"`
 }
 
 type StaticRuleConfig struct {
@@ -105,6 +99,26 @@ type UserConfig struct {
 }
 
 func Load(path string) (Config, error) {
+	return LoadProxy(path)
+}
+
+func LoadProxy(path string) (Config, error) {
+	cfg, err := load(path)
+	if err != nil {
+		return Config{}, err
+	}
+	return cfg, cfg.ValidateProxy()
+}
+
+func LoadAnalyzer(path string) (Config, error) {
+	cfg, err := load(path)
+	if err != nil {
+		return Config{}, err
+	}
+	return cfg, cfg.ValidateAnalyzer()
+}
+
+func load(path string) (Config, error) {
 	cfg := Defaults()
 	if _, err := os.Stat(path); err != nil {
 		return Config{}, err
@@ -116,7 +130,7 @@ func Load(path string) (Config, error) {
 	if keys := meta.Undecoded(); len(keys) > 0 {
 		return Config{}, fmt.Errorf("unknown config keys: %s", formatTOMLKeys(keys))
 	}
-	return cfg, cfg.Validate()
+	return cfg, nil
 }
 
 func formatTOMLKeys(keys []toml.Key) string {
@@ -155,10 +169,9 @@ func Defaults() Config {
 				Model:           "qwen/qwen3.6-flash",
 				ReasoningEffort: "low",
 			},
-			Investigator: InvestigatorConfig{
+			Investigator: AnalysisModelConfig{
 				Model:           "openai/gpt-5.5-20260423",
 				ReasoningEffort: "high",
-				RunOn:           "high_risk_or_clustered",
 			},
 		},
 		Correlation: CorrelationConfig{
@@ -171,10 +184,12 @@ func Defaults() Config {
 }
 
 func (c Config) Validate() error {
+	return c.ValidateProxy()
+}
+
+func (c Config) ValidateProxy() error {
 	var errs []error
-	if c.LogStyle != "json" && c.LogStyle != "text" {
-		errs = append(errs, fmt.Errorf("log_style %q is invalid", c.LogStyle))
-	}
+	errs = append(errs, c.validateShared()...)
 	if _, _, err := net.SplitHostPort(c.Listen.Address); err != nil {
 		errs = append(errs, fmt.Errorf("listen.address: %w", err))
 	}
@@ -183,9 +198,6 @@ func (c Config) Validate() error {
 	}
 	if c.Logs.Directory == "" {
 		errs = append(errs, errors.New("logs.directory is required"))
-	}
-	if c.Database.Path == "" {
-		errs = append(errs, errors.New("database.path is required"))
 	}
 	if c.Upstream.Host == "" {
 		errs = append(errs, errors.New("upstream.host is required"))
@@ -213,6 +225,21 @@ func (c Config) Validate() error {
 			errs = append(errs, fmt.Errorf("users[%d] needs password, password_hash, authorized_keys, or authorized_key_files", i))
 		}
 	}
+	return errors.Join(errs...)
+}
+
+func (c Config) ValidateAnalyzer() error {
+	return errors.Join(c.validateShared()...)
+}
+
+func (c Config) validateShared() []error {
+	var errs []error
+	if c.LogStyle != "json" && c.LogStyle != "text" {
+		errs = append(errs, fmt.Errorf("log_style %q is invalid", c.LogStyle))
+	}
+	if c.Database.Path == "" {
+		errs = append(errs, errors.New("database.path is required"))
+	}
 	if duration, err := c.Analysis.TimeoutDuration(); err != nil {
 		errs = append(errs, fmt.Errorf("analysis.timeout: %w", err))
 	} else if duration <= 0 {
@@ -235,11 +262,6 @@ func (c Config) Validate() error {
 	if c.Analysis.MaxTranscriptBytes < 1 {
 		errs = append(errs, errors.New("analysis.max_transcript_bytes must be at least 1"))
 	}
-	switch c.Analysis.Investigator.RunOn {
-	case "high_risk_or_clustered", "disabled":
-	default:
-		errs = append(errs, fmt.Errorf("analysis.investigator.run_on %q is invalid", c.Analysis.Investigator.RunOn))
-	}
 	if c.Correlation.MaxSessionsPerRequester < 1 {
 		errs = append(errs, errors.New("correlation.max_sessions_per_requester must be at least 1"))
 	}
@@ -256,7 +278,7 @@ func (c Config) Validate() error {
 			errs = append(errs, fmt.Errorf("analysis.static_rules[%d].risk_level %q is invalid", i, rule.RiskLevel))
 		}
 	}
-	return errors.Join(errs...)
+	return errs
 }
 
 func validRiskLevel(level string) bool {
