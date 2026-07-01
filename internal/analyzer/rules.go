@@ -203,13 +203,13 @@ func stringListFromJSON(raw json.RawMessage) ([]string, error) {
 }
 
 func MaxRisk(findings []Finding) RiskLevel {
-	max := RiskNone
+	maxrisk := RiskNone
 	for _, finding := range findings {
-		if finding.RiskLevel > max {
-			max = finding.RiskLevel
+		if finding.RiskLevel > maxrisk {
+			maxrisk = finding.RiskLevel
 		}
 	}
-	return max
+	return maxrisk
 }
 
 func defaultRuleConfig() []config.StaticRuleConfig {
