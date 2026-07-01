@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: deploy/upstream/Dockerfile
     ports:
-      - "2222:22"
+      - "127.0.0.1:2222:22"
     volumes:
       - upstream-ssh:/etc/ssh
 
@@ -15,7 +15,7 @@ services:
     depends_on:
       - upstream
     ports:
-      - "2022:2022"
+      - "127.0.0.1:2022:2022"
     environment:
       CHARON_UPSTREAM_HOST: upstream
       CHARON_UPSTREAM_PORT: "22"
