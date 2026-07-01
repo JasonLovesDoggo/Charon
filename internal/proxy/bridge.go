@@ -31,8 +31,7 @@ const (
 
 var copyBufferPool = sync.Pool{
 	New: func() any {
-		b := make([]byte, copyBufferSize)
-		return &b
+		return new(make([]byte, copyBufferSize))
 	},
 }
 
