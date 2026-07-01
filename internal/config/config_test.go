@@ -97,6 +97,53 @@ password = "secret"
 	}
 }
 
+func TestLoadRejectsUnknownKeys(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "charon.toml")
+	writeConfig(t, path, `
+[listen]
+address = "127.0.0.1:2022"
+host_key_path = "/keys/proxy"
+
+[logs]
+directory = "/logs"
+
+[database]
+path = "/data/charon.db"
+
+[upstream]
+host = "upstream"
+port = 2222
+username = "demo"
+password = "demo"
+host_key_fingerprint = "SHA256:abc"
+
+[analysis]
+provider = "openai_compatible"
+
+[analysis.screener]
+run_on = "every_session"
+
+[[users]]
+username = "alice"
+password = "secret"
+`)
+
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("Load() error = nil")
+	}
+	for _, want := range []string{
+		"unknown config keys",
+		"analysis.provider",
+		"analysis.screener.run_on",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Load() error = %v, missing %q", err, want)
+		}
+	}
+}
+
 func TestValidateRejectsBrokenDurations(t *testing.T) {
 	cfg := Defaults()
 	cfg.Listen.HostKeyPath = "/keys/proxy"

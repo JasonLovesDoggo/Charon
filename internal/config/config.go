@@ -101,10 +101,22 @@ func Load(path string) (Config, error) {
 	if _, err := os.Stat(path); err != nil {
 		return Config{}, err
 	}
-	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+	meta, err := toml.DecodeFile(path, &cfg)
+	if err != nil {
 		return Config{}, err
 	}
+	if keys := meta.Undecoded(); len(keys) > 0 {
+		return Config{}, fmt.Errorf("unknown config keys: %s", formatTOMLKeys(keys))
+	}
 	return cfg, cfg.Validate()
+}
+
+func formatTOMLKeys(keys []toml.Key) string {
+	names := make([]string, 0, len(keys))
+	for _, key := range keys {
+		names = append(names, key.String())
+	}
+	return strings.Join(names, ", ")
 }
 
 func Defaults() Config {
