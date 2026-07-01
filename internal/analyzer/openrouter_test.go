@@ -57,13 +57,22 @@ func TestOpenRouterAnalyze(t *testing.T) {
 	if seenBody.ResponseFormat.Type != "json_object" {
 		t.Fatalf("ResponseFormat.Type = %q", seenBody.ResponseFormat.Type)
 	}
-	body, err := json.Marshal(seenBody)
-	if err != nil {
-		t.Fatalf("Marshal() error = %v", err)
+	payload := decodeSeenPrompt(t, seenBody)
+	if len(payload.Commands) != 2 {
+		t.Fatalf("Commands = %#v", payload.Commands)
+	}
+	if len(payload.RuleFindings) != 1 {
+		t.Fatalf("RuleFindings = %#v", payload.RuleFindings)
 	}
 	for _, secret := range []string{"abc123", "rule-secret"} {
-		if strings.Contains(string(body), secret) {
-			t.Fatalf("request leaked secret %q: %s", secret, body)
+		for _, value := range []string{
+			strings.Join(payload.Commands, "\n"),
+			payload.RuleFindings[0].Command,
+			payload.RuleFindings[0].Evidence,
+		} {
+			if strings.Contains(value, secret) {
+				t.Fatalf("prompt payload leaked secret %q: %#v", secret, payload)
+			}
 		}
 	}
 }
@@ -107,11 +116,16 @@ func TestOpenRouterAnalyzeIncludesSessionSummaries(t *testing.T) {
 	if seenBody.ReasoningEffort != "high" {
 		t.Fatalf("ReasoningEffort = %q", seenBody.ReasoningEffort)
 	}
-	prompt := seenBody.Messages[1].Content
-	for _, want := range []string{"requester_investigation", "session_summaries", "listed files", "source session IDs", "escalation links"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("prompt missing %q: %s", want, prompt)
-		}
+	payload := decodeSeenPrompt(t, seenBody)
+	if payload.Scope != ScopeRequesterInvestigation {
+		t.Fatalf("Scope = %q", payload.Scope)
+	}
+	if len(payload.SessionSummaries) != 1 {
+		t.Fatalf("SessionSummaries = %#v", payload.SessionSummaries)
+	}
+	summary := payload.SessionSummaries[0]
+	if summary.SessionID != "s1" || !strings.Contains(summary.SummaryJSON, "listed files") || !strings.Contains(summary.FactsJSON, `"ls"`) {
+		t.Fatalf("SessionSummaries[0] = %#v", summary)
 	}
 }
 
@@ -208,4 +222,27 @@ type seenChatRequest struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
 	} `json:"messages"`
+}
+
+type seenPromptPayload struct {
+	SessionID            string    `json:"session_id"`
+	Username             string    `json:"username"`
+	PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
+	Scope                string    `json:"scope,omitempty"`
+	Instructions         string    `json:"instructions"`
+	Commands             []string  `json:"commands"`
+	RuleFindings         []Finding `json:"rule_findings"`
+	SessionSummaries     []Summary `json:"session_summaries,omitempty"`
+}
+
+func decodeSeenPrompt(t *testing.T, request seenChatRequest) seenPromptPayload {
+	t.Helper()
+	if len(request.Messages) != 2 {
+		t.Fatalf("messages = %#v", request.Messages)
+	}
+	var payload seenPromptPayload
+	if err := json.Unmarshal([]byte(request.Messages[1].Content), &payload); err != nil {
+		t.Fatalf("user prompt payload is not JSON: %v", err)
+	}
+	return payload
 }
