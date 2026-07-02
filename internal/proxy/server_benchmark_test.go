@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,7 +25,10 @@ import (
 const proxyThroughputBytes = 1 << 20
 
 func BenchmarkProxyPersistentSSHConnections(b *testing.B) {
-	for _, target := range []int{16, 64, 128, 256, 512} {
+	// Capped at 1024: beyond this the loopback client exhausts ephemeral ports
+	// ("can't assign requested address"), which is a test-harness limit, not the
+	// proxy's. The proxy itself is bounded by memory (~94 KiB/connection) and fds.
+	for _, target := range []int{16, 64, 128, 256, 512, 1024} {
 		b.Run(fmt.Sprintf("connections_%d", target), func(b *testing.B) {
 			b.StopTimer()
 			upstream := startExecUpstream(b)
@@ -105,6 +110,60 @@ func BenchmarkProxyDownloadThroughput(b *testing.B) {
 		if len(output) != proxyThroughputBytes {
 			b.Fatalf("source output length = %d, want %d", len(output), proxyThroughputBytes)
 		}
+	}
+}
+
+// BenchmarkProxyConcurrentDownloadThroughput measures aggregate proxy throughput
+// across N concurrent SSH sessions, each streaming a 1 MiB payload. The reported
+// MB/s is the sum across all streams, so it shows where the proxy stops scaling.
+func BenchmarkProxyConcurrentDownloadThroughput(b *testing.B) {
+	for _, streams := range []int{1, 4, 8, 16, 32} {
+		b.Run(fmt.Sprintf("streams_%d", streams), func(b *testing.B) {
+			payload := bytes.Repeat([]byte("b"), proxyThroughputBytes)
+			upstream := startThroughputUpstream(b, payload)
+			defer upstream.close()
+			bench := startProxyBenchmark(b, upstream)
+			defer bench.close(b)
+
+			clients := make([]*ssh.Client, streams)
+			for i := range clients {
+				clients[i] = bench.mustDial(b)
+				defer clients[i].Close()
+			}
+
+			b.SetBytes(proxyThroughputBytes)
+			b.ReportAllocs()
+			b.ResetTimer()
+
+			var failed atomic.Bool
+			var wg sync.WaitGroup
+			for s := 0; s < streams; s++ {
+				lo := b.N * s / streams
+				hi := b.N * (s + 1) / streams
+				client := clients[s]
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for i := lo; i < hi; i++ {
+						session, err := client.NewSession()
+						if err != nil {
+							failed.Store(true)
+							return
+						}
+						output, err := session.CombinedOutput(fmt.Sprintf("source:%d", proxyThroughputBytes))
+						_ = session.Close()
+						if err != nil || len(output) != proxyThroughputBytes {
+							failed.Store(true)
+							return
+						}
+					}
+				}()
+			}
+			wg.Wait()
+			if failed.Load() {
+				b.Fatal("a concurrent download stream failed")
+			}
+		})
 	}
 }
 
