@@ -124,20 +124,26 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	}
 	s.createSession(ctx, state)
 
-	timeout, err := s.cfg.Analysis.TimeoutDuration()
+	abortCtx := context.WithoutCancel(ctx)
+	timeout, err := s.cfg.Upstream.TimeoutDuration()
 	if err != nil {
-		timeout = 30 * time.Second
+		s.logger.Error("upstream timeout invalid", "session", state.id, "err", err)
+		sessionLog.Close()
+		s.abortSession(abortCtx, state, time.Now().UTC())
+		return
 	}
 	upstreamConfig, err := UpstreamClientConfig(s.cfg.Upstream, timeout)
 	if err != nil {
 		s.logger.Error("upstream config failed", "session", state.id, "err", err)
 		sessionLog.Close()
+		s.abortSession(abortCtx, state, time.Now().UTC())
 		return
 	}
 	upstreamTCP, err := net.DialTimeout("tcp", s.cfg.Upstream.Address(), timeout)
 	if err != nil {
 		s.logger.Error("upstream dial failed", "session", state.id, "upstream", s.cfg.Upstream.Address(), "err", err)
 		sessionLog.Close()
+		s.abortSession(abortCtx, state, time.Now().UTC())
 		return
 	}
 	upstreamConn, upstreamChannels, upstreamRequests, err := ssh.NewClientConn(upstreamTCP, s.cfg.Upstream.Address(), upstreamConfig)
@@ -145,6 +151,7 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 		s.logger.Error("upstream ssh handshake failed", "session", state.id, "upstream", s.cfg.Upstream.Address(), "err", err)
 		upstreamTCP.Close()
 		sessionLog.Close()
+		s.abortSession(abortCtx, state, time.Now().UTC())
 		return
 	}
 	defer upstreamConn.Close()
@@ -206,7 +213,6 @@ func (s *Server) createSession(ctx context.Context, state sessionState) {
 		StartedAt:            state.startedAt.Format(time.RFC3339Nano),
 		RawLogPath:           state.rawLogPath,
 		RiskLevel:            nullableString(analyzer.RiskNone.String()),
-		Confidence:           nullableString("high"),
 	})
 	if err != nil {
 		s.logger.Error("create session failed", "session", state.id, "err", err)

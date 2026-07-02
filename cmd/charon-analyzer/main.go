@@ -43,13 +43,15 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 	logger = newLogger(cfg.LogStyle, os.Stderr)
-	if !cfg.Analysis.Enabled {
-		return fmt.Errorf("analysis is disabled")
+	if !cfg.Analysis.Active() {
+		if !cfg.Analysis.Enabled {
+			logger.Info("llm analysis disabled", "reason", "analysis.enabled is false")
+			return nil
+		}
+		logger.Info("llm analysis disabled", "reason", "missing api key", "api_key_env", cfg.Analysis.APIKeyEnv)
+		return nil
 	}
-	apiKey := os.Getenv(cfg.Analysis.APIKeyEnv)
-	if apiKey == "" {
-		return fmt.Errorf("%s is empty", cfg.Analysis.APIKeyEnv)
-	}
+	apiKey := cfg.Analysis.ResolveAPIKey()
 	timeout, err := cfg.Analysis.TimeoutDuration()
 	if err != nil {
 		return fmt.Errorf("analysis timeout: %w", err)

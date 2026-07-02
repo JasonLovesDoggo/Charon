@@ -36,42 +36,6 @@ func TestStoreCreatesAndReadsSession(t *testing.T) {
 	}
 }
 
-func TestCorrelationCandidatesUnionUsernameAndFingerprint(t *testing.T) {
-	ctx := context.Background()
-	st := openTestStore(t, ctx)
-	defer st.Close()
-
-	insertTestSession(t, ctx, st, "s1", "alice", "SHA256:key-a", "2026-06-28T17:00:00Z")
-	insertTestSession(t, ctx, st, "s2", "alice", "SHA256:key-b", "2026-06-28T17:01:00Z")
-	insertTestSession(t, ctx, st, "s3", "bob", "SHA256:key-a", "2026-06-28T17:02:00Z")
-	insertTestSession(t, ctx, st, "s4", "mallory", "SHA256:key-x", "2026-06-28T17:03:00Z")
-
-	got, err := st.ListCorrelationCandidates(ctx, ListCorrelationCandidatesParams{
-		LookbackStart:        "2026-06-28T00:00:00Z",
-		Username:             "alice",
-		PublicKeyFingerprint: "SHA256:key-a",
-		RowLimit:             10,
-	})
-	if err != nil {
-		t.Fatalf("ListCorrelationCandidates() error = %v", err)
-	}
-	if len(got) != 3 {
-		t.Fatalf("len(got) = %d: %#v", len(got), got)
-	}
-	seen := map[string]bool{}
-	for _, session := range got {
-		seen[session.ID] = true
-	}
-	for _, id := range []string{"s1", "s2", "s3"} {
-		if !seen[id] {
-			t.Fatalf("missing candidate %s in %#v", id, got)
-		}
-	}
-	if seen["s4"] {
-		t.Fatalf("unexpected candidate s4 in %#v", got)
-	}
-}
-
 func TestStorePersistsAnalyzerEvents(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t, ctx)

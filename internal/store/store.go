@@ -68,12 +68,6 @@ func (s *Store) InsertRequesterInvestigationJob(ctx context.Context, investigati
 	return tx.Commit()
 }
 
-func (s *Store) RequesterInvestigationSummary(ctx context.Context, id string) (string, error) {
-	var summary string
-	err := s.db.QueryRowContext(ctx, "select summary_json from requester_investigations where id = ?", id).Scan(&summary)
-	return summary, err
-}
-
 func migrate(ctx context.Context, db *sql.DB) error {
 	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {

@@ -91,11 +91,8 @@ func EnqueueRequesterInvestigation(ctx context.Context, st *store.Store, analysi
 }
 
 func ShouldInvestigateRequester(risk RiskLevel, summaryCount int, threshold string) bool {
-	if summaryCount == 0 {
+	if summaryCount < 2 {
 		return false
-	}
-	if summaryCount > 1 {
-		return true
 	}
 	thresholdRisk, err := ParseRiskLevel(threshold)
 	if err != nil {

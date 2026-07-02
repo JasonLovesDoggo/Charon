@@ -160,18 +160,6 @@ func ApplyRules(rules []Rule, commands []string) []Finding {
 	return findings
 }
 
-func RedactFindings(findings []Finding) []Finding {
-	out := make([]Finding, 0, len(findings))
-	for _, finding := range findings {
-		finding.Command = Redact(finding.Command)
-		finding.Categories = append([]string(nil), finding.Categories...)
-		finding.AttackTechniques = append([]string(nil), finding.AttackTechniques...)
-		finding.Evidence = Redact(finding.Evidence)
-		out = append(out, finding)
-	}
-	return out
-}
-
 func stringListFromJSON(raw json.RawMessage) ([]string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil

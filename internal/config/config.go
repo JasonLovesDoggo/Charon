@@ -45,6 +45,7 @@ type UpstreamConfig struct {
 	PrivateKeyPass     string `toml:"private_key_passphrase"`
 	KnownHostsPath     string `toml:"known_hosts_path"`
 	HostKeyFingerprint string `toml:"host_key_fingerprint"`
+	Timeout            string `toml:"timeout"`
 	Port               int    `toml:"port"`
 }
 
@@ -59,6 +60,7 @@ type AnalysisConfig struct {
 	Investigator            AnalysisModelConfig `toml:"investigator"`
 	Provider                string              `toml:"provider"`
 	BaseURL                 string              `toml:"base_url"`
+	APIKey                  string              `toml:"api_key"`
 	APIKeyEnv               string              `toml:"api_key_env"`
 	Timeout                 string              `toml:"timeout"`
 	BackpressureLogInterval string              `toml:"backpressure_log_interval"`
@@ -154,7 +156,8 @@ func Defaults() Config {
 			Path: "/var/lib/charon/charon.db",
 		},
 		Upstream: UpstreamConfig{
-			Port: 22,
+			Port:    22,
+			Timeout: "30s",
 		},
 		Analysis: AnalysisConfig{
 			Provider:                "openai_compatible",
@@ -204,6 +207,11 @@ func (c Config) ValidateProxy() error {
 	}
 	if c.Upstream.Port <= 0 || c.Upstream.Port > 65535 {
 		errs = append(errs, errors.New("upstream.port must be 1-65535"))
+	}
+	if duration, err := c.Upstream.TimeoutDuration(); err != nil {
+		errs = append(errs, fmt.Errorf("upstream.timeout: %w", err))
+	} else if duration <= 0 {
+		errs = append(errs, errors.New("upstream.timeout must be positive"))
 	}
 	if c.Upstream.Username == "" {
 		errs = append(errs, errors.New("upstream.username is required"))
@@ -294,8 +302,23 @@ func (u UpstreamConfig) Address() string {
 	return net.JoinHostPort(u.Host, fmt.Sprintf("%d", u.Port))
 }
 
+func (u UpstreamConfig) TimeoutDuration() (time.Duration, error) {
+	return time.ParseDuration(u.Timeout)
+}
+
 func (a AnalysisConfig) TimeoutDuration() (time.Duration, error) {
 	return time.ParseDuration(a.Timeout)
+}
+
+func (a AnalysisConfig) ResolveAPIKey() string {
+	if a.APIKey != "" {
+		return a.APIKey
+	}
+	return os.Getenv(a.APIKeyEnv)
+}
+
+func (a AnalysisConfig) Active() bool {
+	return a.Enabled && a.ResolveAPIKey() != ""
 }
 
 func (a AnalysisConfig) BackpressureInterval() (time.Duration, error) {

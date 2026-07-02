@@ -47,6 +47,7 @@ Use [examples/charon.toml](/Users/json/Projects/personal/Charon/examples/charon.
 ```toml
 [analysis]
 enabled = true
+api_key = "" # or set CHARON_ANALYZER_API_KEY through api_key_env
 ```
 
 To run the analyzer sidecar in the lab:
@@ -58,6 +59,18 @@ docker compose --profile analysis up --build
 
 The analyzer service defaults to one container through `CHARON_ANALYZER_SCALE=1`. Raise it, or use `docker compose --profile analysis up --scale analyzer=5`, when the durable queue grows faster than workers drain it.
 
+LLM analysis is active only when `analysis.enabled = true` and a key is present in `analysis.api_key` or the environment variable named by `analysis.api_key_env`.
+
+## Smoke Test
+
+Run the Docker Compose lab with a real OpenSSH client:
+
+```bash
+scripts/smoke.sh
+```
+
+The script builds the upstream and proxy services, authenticates as a generated `smoke` user, verifies the upstream port mapping, and checks that the raw stdin log captured `echo smoke-ok`.
+
 ## Configuration
 
 Main sections:
@@ -66,10 +79,10 @@ Main sections:
 - `[listen]`: proxy bind address and proxy host key path.
 - `[logs]`: raw stdin session log directory.
 - `[database]`: SQLite path.
-- `[upstream]`: upstream host, port, username, auth, and host-key verification.
+- `[upstream]`: upstream host, port, username, auth, host-key verification, and `timeout` (default `"30s"`).
 - `[[users]]`: proxy users with password, bcrypt password hash, inline public keys, or authorized key files.
 - `[forwarding]`: TCP, agent, and X11 forwarding toggles.
-- `[analysis]`: optional OpenAI-compatible analyzer sidecar, worker count, backlog logging, and models.
+- `[analysis]`: optional OpenAI-compatible analyzer sidecar, `api_key` with `api_key_env` fallback, worker count, backlog logging, and models.
 - `[correlation]`: cross-session lookback settings.
 
 Public-key authentication is preferred. Password auth is supported, and a password fallback after a rejected configured public key is denied.
@@ -84,9 +97,18 @@ Every SSH connection gets a raw stdin log file under:
 <log_dir>/<safe_username>/<timestamp>_<session_id>.stdin.raw
 ```
 
+When the session ends, the per-session artifacts are:
+
+- `<session>.stdin.raw`
+- `<session>.commands.jsonl`
+- `<session>.llm.summary.json`, containing `{"error":...}` after a failed analysis until a retry succeeds
+- `<session>.requester.llm.summary.json`, only when a cross-session investigation ran
+
+There is no static `<session>.summary.json` sidecar.
+
 The session index is SQLite with sqlc-generated query code. Cross-session correlation joins by both `username` and `public_key_fingerprint`, then unions matches into one requester graph.
 
-The proxy process does not call LLM providers. Static rules run when a session ends, then the proxy inserts durable jobs into SQLite. Separate `charon-analyzer` processes claim those jobs, send redacted summaries to the configured OpenAI-compatible endpoint, write `.llm.summary.json` sidecars, and persist results back into SQLite.
+The proxy process does not call LLM providers. Static rules run when a session ends, then the proxy inserts durable jobs into SQLite when LLM analysis is active. Separate `charon-analyzer` processes claim those jobs, send redacted summaries to the configured OpenAI-compatible endpoint, write `.llm.summary.json` sidecars, and persist results back into SQLite.
 
 See [docs/operations.md](/Users/json/Projects/personal/Charon/docs/operations.md) for analyzer worker tuning, backlog events, and requester-correlation behavior.
 

@@ -10,12 +10,14 @@ Each client SSH connection writes one raw stdin file:
 <log_dir>/<safe_username>/<timestamp>_<session_id>.stdin.raw
 ```
 
-When the session ends, Charon writes sidecars next to the raw log:
+When the session ends, Charon's per-session artifacts are exactly:
 
+- `<session>.stdin.raw`: raw stdin bytes.
 - `<session>.commands.jsonl`: redacted commands, hashes, static rule hits, and evidence.
-- `<session>.summary.json`: deterministic static-analysis summary.
-- `<session>.llm.summary.json`: optional per-session model assessment.
-- `<session>.requester.llm.summary.json`: optional cross-session requester assessment.
+- `<session>.llm.summary.json`: per-session model assessment. After a failed analysis it contains `{"error":...}` until a retry succeeds.
+- `<session>.requester.llm.summary.json`: cross-session requester assessment, only when a cross-session investigation ran.
+
+There is no static `<session>.summary.json` sidecar.
 
 Raw logs are sensitive. Treat the log directory like production secrets.
 
@@ -30,12 +32,14 @@ The proxy and analyzer are separate processes.
 
 The proxy never calls the model provider and never drops a completed session because the analyzer is slow or unavailable. If analyzer workers are down, jobs stay in SQLite until workers start again.
 
-`charon-analyzer` exits unless `[analysis].enabled = true` and the configured API key environment variable is present.
+LLM analysis is active only when `[analysis].enabled = true` and a key is present in `[analysis].api_key` or the environment variable named by `[analysis].api_key_env`. `charon-analyzer` logs why analysis is disabled and exits successfully when either condition is missing.
 
 Default queue settings are intentionally conservative:
 
 - `workers = 1`
 - `backpressure_log_interval = "30s"`
+
+The proxy's upstream SSH timeout is `[upstream].timeout`, default `"30s"`.
 
 Jobs are persisted in the `analysis_jobs` table. Workers claim one ready job at a time with an indexed update-and-return lease. A job is claimable when it is queued, when a failed job reaches `next_run_at`, or when a running job's `locked_until` lease expires. Failures retry with bounded backoff until `max_attempts`, then move to `dead`.
 
@@ -50,7 +54,7 @@ CHARON_ANALYZER_SCALE=5 docker compose --profile analysis up --build
 docker compose --profile analysis up --scale analyzer=5
 ```
 
-Successful session analysis updates `session_summaries` and the session `risk_level`/`confidence` fields. Successful requester investigations update `requester_investigations.summary_json`. Sidecar files are still written for easy operator inspection.
+Successful session analysis updates `session_summaries` and the session `risk_level`/`confidence` fields, writes the `.llm.summary.json` sidecar, and emits a service log message named `session analysis available` with the session, scope, risk level, and summary path. Successful requester investigations update `requester_investigations.summary_json`. Sidecar files are still written for easy operator inspection.
 
 ## Model Flow
 
@@ -58,8 +62,10 @@ Charon uses an OpenAI-compatible chat completions API. The default endpoint is O
 
 ```toml
 [analysis]
+enabled = true
 provider = "openai_compatible"
 base_url = "https://openrouter.ai/api/v1"
+api_key = ""
 api_key_env = "CHARON_ANALYZER_API_KEY"
 redact = true
 
@@ -71,6 +77,8 @@ reasoning_effort = "low"
 model = "openai/gpt-5.5-20260423"
 reasoning_effort = "high"
 ```
+
+`api_key` takes precedence when set. If it is empty, Charon reads the environment variable named by `api_key_env`; this keeps Docker-mounted config files free of secrets.
 
 The screener receives the current session commands and static rule findings. The investigator receives redacted session summaries and facts from the requester graph, not raw transcripts.
 
@@ -87,7 +95,7 @@ Requester correlation joins sessions through both available identity candidates:
 
 Those are independent join candidates. A session matches the requester graph if either value matches. This catches an operator who reuses a key across usernames or a username across keys.
 
-The investigator runs when a requester graph has more than one summary in the lookback window, or when a single session meets `min_risk_for_investigation`.
+The investigator is enqueued only when the trigger session's LLM risk is at or above `min_risk_for_investigation` and the requester, matched by username or public key fingerprint, has at least one other session summary within `lookback`.
 
 ## Useful SQLite Checks
 

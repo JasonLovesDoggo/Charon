@@ -95,12 +95,24 @@ func (q *Queries) CompleteAnalysisJob(ctx context.Context, arg CompleteAnalysisJ
 	return err
 }
 
+const countAnalysisJobsByScope = `-- name: CountAnalysisJobsByScope :one
+select count(*) from analysis_jobs
+where scope = ?
+`
+
+func (q *Queries) CountAnalysisJobsByScope(ctx context.Context, scope string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAnalysisJobsByScope, scope)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createSession = `-- name: CreateSession :exec
 insert into sessions (
   id, username, auth_method, public_key_fingerprint, remote_addr, upstream_addr,
-  started_at, raw_log_path, risk_level, confidence
+  started_at, raw_log_path, risk_level
 ) values (
-  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+  ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -114,7 +126,6 @@ type CreateSessionParams struct {
 	StartedAt            string         `json:"started_at"`
 	RawLogPath           string         `json:"raw_log_path"`
 	RiskLevel            sql.NullString `json:"risk_level"`
-	Confidence           sql.NullString `json:"confidence"`
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
@@ -128,23 +139,20 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.StartedAt,
 		arg.RawLogPath,
 		arg.RiskLevel,
-		arg.Confidence,
 	)
 	return err
 }
 
 const endSession = `-- name: EndSession :exec
 update sessions
-set ended_at = ?, command_log_path = ?, summary_path = ?, risk_level = ?, confidence = ?
+set ended_at = ?, command_log_path = ?, risk_level = ?
 where id = ?
 `
 
 type EndSessionParams struct {
 	EndedAt        sql.NullString `json:"ended_at"`
 	CommandLogPath sql.NullString `json:"command_log_path"`
-	SummaryPath    sql.NullString `json:"summary_path"`
 	RiskLevel      sql.NullString `json:"risk_level"`
-	Confidence     sql.NullString `json:"confidence"`
 	ID             string         `json:"id"`
 }
 
@@ -152,9 +160,7 @@ func (q *Queries) EndSession(ctx context.Context, arg EndSessionParams) error {
 	_, err := q.db.ExecContext(ctx, endSession,
 		arg.EndedAt,
 		arg.CommandLogPath,
-		arg.SummaryPath,
 		arg.RiskLevel,
-		arg.Confidence,
 		arg.ID,
 	)
 	return err
@@ -208,6 +214,45 @@ func (q *Queries) GetAnalysisBacklogStats(ctx context.Context, nextRunAt string)
 	var i GetAnalysisBacklogStatsRow
 	err := row.Scan(&i.ReadyCount, &i.OldestReadyAt)
 	return i, err
+}
+
+const getAnalysisJob = `-- name: GetAnalysisJob :one
+select id, scope, session_id, request_json, status, attempts, max_attempts, next_run_at, locked_by, locked_until, last_error, created_at, updated_at, completed_at from analysis_jobs
+where id = ?
+`
+
+func (q *Queries) GetAnalysisJob(ctx context.Context, id string) (AnalysisJob, error) {
+	row := q.db.QueryRowContext(ctx, getAnalysisJob, id)
+	var i AnalysisJob
+	err := row.Scan(
+		&i.ID,
+		&i.Scope,
+		&i.SessionID,
+		&i.RequestJson,
+		&i.Status,
+		&i.Attempts,
+		&i.MaxAttempts,
+		&i.NextRunAt,
+		&i.LockedBy,
+		&i.LockedUntil,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+	)
+	return i, err
+}
+
+const getRequesterInvestigationSummary = `-- name: GetRequesterInvestigationSummary :one
+select summary_json from requester_investigations
+where id = ?
+`
+
+func (q *Queries) GetRequesterInvestigationSummary(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getRequesterInvestigationSummary, id)
+	var summary_json string
+	err := row.Scan(&summary_json)
+	return summary_json, err
 }
 
 const getSession = `-- name: GetSession :one
@@ -409,70 +454,6 @@ func (q *Queries) ListAnalyzerEvents(ctx context.Context, limit int64) ([]Analyz
 	return items, nil
 }
 
-const listCorrelationCandidates = `-- name: ListCorrelationCandidates :many
-select distinct s.id, s.username, s.auth_method, s.public_key_fingerprint, s.remote_addr, s.upstream_addr, s.started_at, s.ended_at, s.raw_log_path, s.command_log_path, s.summary_path, s.risk_level, s.confidence
-from sessions s
-where s.started_at >= ?1
-  and (
-    s.username = ?2
-    or (
-      ?3 != ''
-      and s.public_key_fingerprint = ?3
-    )
-  )
-order by s.started_at desc
-limit ?4
-`
-
-type ListCorrelationCandidatesParams struct {
-	LookbackStart        string      `json:"lookback_start"`
-	Username             string      `json:"username"`
-	PublicKeyFingerprint interface{} `json:"public_key_fingerprint"`
-	RowLimit             int64       `json:"row_limit"`
-}
-
-func (q *Queries) ListCorrelationCandidates(ctx context.Context, arg ListCorrelationCandidatesParams) ([]Session, error) {
-	rows, err := q.db.QueryContext(ctx, listCorrelationCandidates,
-		arg.LookbackStart,
-		arg.Username,
-		arg.PublicKeyFingerprint,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Session
-	for rows.Next() {
-		var i Session
-		if err := rows.Scan(
-			&i.ID,
-			&i.Username,
-			&i.AuthMethod,
-			&i.PublicKeyFingerprint,
-			&i.RemoteAddr,
-			&i.UpstreamAddr,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.RawLogPath,
-			&i.CommandLogPath,
-			&i.SummaryPath,
-			&i.RiskLevel,
-			&i.Confidence,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listCorrelationSummaries = `-- name: ListCorrelationSummaries :many
 select
   s.id as session_id,
@@ -592,56 +573,6 @@ func (q *Queries) ListSessionCommands(ctx context.Context, sessionID string) ([]
 	return items, nil
 }
 
-const listSessionsByPublicKeyFingerprint = `-- name: ListSessionsByPublicKeyFingerprint :many
-select id, username, auth_method, public_key_fingerprint, remote_addr, upstream_addr, started_at, ended_at, raw_log_path, command_log_path, summary_path, risk_level, confidence from sessions
-where public_key_fingerprint = ? and started_at >= ?
-order by started_at desc
-limit ?
-`
-
-type ListSessionsByPublicKeyFingerprintParams struct {
-	PublicKeyFingerprint sql.NullString `json:"public_key_fingerprint"`
-	StartedAt            string         `json:"started_at"`
-	Limit                int64          `json:"limit"`
-}
-
-func (q *Queries) ListSessionsByPublicKeyFingerprint(ctx context.Context, arg ListSessionsByPublicKeyFingerprintParams) ([]Session, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionsByPublicKeyFingerprint, arg.PublicKeyFingerprint, arg.StartedAt, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Session
-	for rows.Next() {
-		var i Session
-		if err := rows.Scan(
-			&i.ID,
-			&i.Username,
-			&i.AuthMethod,
-			&i.PublicKeyFingerprint,
-			&i.RemoteAddr,
-			&i.UpstreamAddr,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.RawLogPath,
-			&i.CommandLogPath,
-			&i.SummaryPath,
-			&i.RiskLevel,
-			&i.Confidence,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSessionsByUsername = `-- name: ListSessionsByUsername :many
 select id, username, auth_method, public_key_fingerprint, remote_addr, upstream_addr, started_at, ended_at, raw_log_path, command_log_path, summary_path, risk_level, confidence from sessions
 where username = ? and started_at >= ?
@@ -710,18 +641,24 @@ func (q *Queries) UpdateRequesterInvestigationSummary(ctx context.Context, arg U
 
 const updateSessionAnalysis = `-- name: UpdateSessionAnalysis :exec
 update sessions
-set risk_level = ?, confidence = ?
+set risk_level = ?, confidence = ?, summary_path = ?
 where id = ?
 `
 
 type UpdateSessionAnalysisParams struct {
-	RiskLevel  sql.NullString `json:"risk_level"`
-	Confidence sql.NullString `json:"confidence"`
-	ID         string         `json:"id"`
+	RiskLevel   sql.NullString `json:"risk_level"`
+	Confidence  sql.NullString `json:"confidence"`
+	SummaryPath sql.NullString `json:"summary_path"`
+	ID          string         `json:"id"`
 }
 
 func (q *Queries) UpdateSessionAnalysis(ctx context.Context, arg UpdateSessionAnalysisParams) error {
-	_, err := q.db.ExecContext(ctx, updateSessionAnalysis, arg.RiskLevel, arg.Confidence, arg.ID)
+	_, err := q.db.ExecContext(ctx, updateSessionAnalysis,
+		arg.RiskLevel,
+		arg.Confidence,
+		arg.SummaryPath,
+		arg.ID,
+	)
 	return err
 }
 

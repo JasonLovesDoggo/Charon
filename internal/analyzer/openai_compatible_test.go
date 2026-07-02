@@ -32,13 +32,13 @@ func TestOpenAICompatibleClientAnalyze(t *testing.T) {
 		Username:        "alice",
 		Model:           "qwen/qwen3.6-flash",
 		ReasoningEffort: "low",
-		Commands:        []string{"cat /etc/shadow", "export API_KEY=abc123"},
+		Commands:        []string{"cat /etc/shadow", "export API_KEY=already-redacted"},
 		RuleFindings: []Finding{
 			{
 				RuleName:  "secret",
-				Command:   "export TOKEN=rule-secret",
+				Command:   "export TOKEN=already-redacted",
 				RiskLevel: RiskHigh,
-				Evidence:  "token=rule-secret",
+				Evidence:  "token=already-redacted",
 			},
 		},
 	})
@@ -64,16 +64,11 @@ func TestOpenAICompatibleClientAnalyze(t *testing.T) {
 	if len(payload.RuleFindings) != 1 {
 		t.Fatalf("RuleFindings = %#v", payload.RuleFindings)
 	}
-	for _, secret := range []string{"abc123", "rule-secret"} {
-		for _, value := range []string{
-			strings.Join(payload.Commands, "\n"),
-			payload.RuleFindings[0].Command,
-			payload.RuleFindings[0].Evidence,
-		} {
-			if strings.Contains(value, secret) {
-				t.Fatalf("prompt payload leaked secret %q: %#v", secret, payload)
-			}
-		}
+	if payload.Commands[1] != "export API_KEY=already-redacted" {
+		t.Fatalf("Commands[1] = %q", payload.Commands[1])
+	}
+	if payload.RuleFindings[0].Command != "export TOKEN=already-redacted" || payload.RuleFindings[0].Evidence != "token=already-redacted" {
+		t.Fatalf("RuleFindings[0] = %#v", payload.RuleFindings[0])
 	}
 }
 

@@ -43,7 +43,7 @@ func main() {
 		logger.Error("create proxy failed", "err", err)
 		os.Exit(1)
 	}
-	logger.Info("starting proxy", "address", cfg.Listen.Address, "upstream", cfg.Upstream.Address())
+	logger.Info("starting proxy", "address", cfg.Listen.Address, "upstream", cfg.Upstream.Address(), "analysis_enqueue", cfg.Analysis.Enabled)
 	if err := server.ListenAndServe(ctx); err != nil {
 		logger.Error("proxy failed", "err", err)
 		os.Exit(1)

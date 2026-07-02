@@ -16,6 +16,7 @@ port = 22
 username = "demo"
 password = "demo"
 known_hosts_path = "/etc/charon/known_hosts"
+timeout = "30s"
 
 [forwarding]
 tcp = true
@@ -26,6 +27,7 @@ x11 = false
 enabled = false
 provider = "openai_compatible"
 base_url = "https://openrouter.ai/api/v1"
+api_key = "" # Prefer api_key_env for Docker-mounted configs.
 api_key_env = "CHARON_ANALYZER_API_KEY"
 timeout = "30s"
 workers = 1

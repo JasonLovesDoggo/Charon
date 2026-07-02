@@ -32,7 +32,7 @@ func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedA
 	if err != nil {
 		s.logger.Error("write command sidecar failed", "session", state.id, "err", err)
 	}
-	s.persistSessionFacts(ctx, state, endedAt, commandFacts, redactedCommands, redactedFindings, risk, commandLogPath)
+	s.persistSessionFacts(ctx, state, endedAt, commandFacts, risk, commandLogPath)
 	if s.store != nil && s.cfg.Analysis.Enabled {
 		if err := s.enqueueAnalysisJob(ctx, analyzer.AnalysisRequest{
 			SessionID:            state.id,
@@ -54,7 +54,24 @@ func (s *Server) enqueueAnalysisJob(ctx context.Context, req analyzer.AnalysisRe
 	return analyzer.JobQueue{Store: s.store}.Enqueue(ctx, req)
 }
 
-func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, endedAt time.Time, commands []commandFact, redactedCommands []string, redactedFindings []analyzer.Finding, risk analyzer.RiskLevel, commandLogPath string) {
+// abortSession finalizes a session row whose upstream connection never came up,
+// so it does not linger with a NULL ended_at. There is no transcript to analyze,
+// so no facts or analysis job are produced.
+func (s *Server) abortSession(ctx context.Context, state sessionState, endedAt time.Time) {
+	if s.store == nil {
+		return
+	}
+	err := s.store.EndSession(ctx, store.EndSessionParams{
+		EndedAt:   nullableString(endedAt.Format(time.RFC3339Nano)),
+		RiskLevel: nullableString(analyzer.RiskNone.String()),
+		ID:        state.id,
+	})
+	if err != nil {
+		s.logger.Error("end aborted session failed", "session", state.id, "err", err)
+	}
+}
+
+func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, endedAt time.Time, commands []commandFact, risk analyzer.RiskLevel, commandLogPath string) {
 	if s.store == nil {
 		return
 	}
@@ -74,30 +91,10 @@ func (s *Server) persistSessionFacts(ctx context.Context, state sessionState, en
 			s.logger.Error("insert command failed", "session", state.id, "err", err)
 		}
 	}
-	summaryPath := sidecarPath(state.rawLogPath, "summary.json")
-	summaryJSON := findingsJSON(map[string]any{
-		"summary":       "static analysis completed",
-		"risk_level":    risk,
-		"command_count": len(commands),
-		"findings":      redactedFindings,
-	})
-	factsJSON := findingsJSON(map[string]any{
-		"commands": redactedCommands,
-		"findings": redactedFindings,
-	})
-	_ = os.WriteFile(summaryPath, []byte(summaryJSON+"\n"), 0o600)
-	_ = s.store.UpsertSessionSummary(ctx, store.UpsertSessionSummaryParams{
-		SessionID:   state.id,
-		SummaryJson: summaryJSON,
-		FactsJson:   factsJSON,
-		CreatedAt:   endedAt.Format(time.RFC3339Nano),
-	})
 	err := s.store.EndSession(ctx, store.EndSessionParams{
 		EndedAt:        nullableString(endedAt.Format(time.RFC3339Nano)),
 		CommandLogPath: nullableString(commandLogPath),
-		SummaryPath:    nullableString(summaryPath),
 		RiskLevel:      nullableString(risk.String()),
-		Confidence:     nullableString("medium"),
 		ID:             state.id,
 	})
 	if err != nil {

@@ -1,19 +1,19 @@
 -- name: CreateSession :exec
 insert into sessions (
   id, username, auth_method, public_key_fingerprint, remote_addr, upstream_addr,
-  started_at, raw_log_path, risk_level, confidence
+  started_at, raw_log_path, risk_level
 ) values (
-  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+  ?, ?, ?, ?, ?, ?, ?, ?, ?
 );
 
 -- name: EndSession :exec
 update sessions
-set ended_at = ?, command_log_path = ?, summary_path = ?, risk_level = ?, confidence = ?
+set ended_at = ?, command_log_path = ?, risk_level = ?
 where id = ?;
 
 -- name: UpdateSessionAnalysis :exec
 update sessions
-set risk_level = ?, confidence = ?
+set risk_level = ?, confidence = ?, summary_path = ?
 where id = ?;
 
 -- name: GetSession :one
@@ -49,26 +49,6 @@ select * from sessions
 where username = ? and started_at >= ?
 order by started_at desc
 limit ?;
-
--- name: ListSessionsByPublicKeyFingerprint :many
-select * from sessions
-where public_key_fingerprint = ? and started_at >= ?
-order by started_at desc
-limit ?;
-
--- name: ListCorrelationCandidates :many
-select distinct s.*
-from sessions s
-where s.started_at >= sqlc.arg(lookback_start)
-  and (
-    s.username = sqlc.arg(username)
-    or (
-      sqlc.arg(public_key_fingerprint) != ''
-      and s.public_key_fingerprint = sqlc.arg(public_key_fingerprint)
-    )
-  )
-order by s.started_at desc
-limit sqlc.arg(row_limit);
 
 -- name: ListCorrelationSummaries :many
 select
@@ -106,6 +86,10 @@ update requester_investigations
 set summary_json = ?
 where id = ?;
 
+-- name: GetRequesterInvestigationSummary :one
+select summary_json from requester_investigations
+where id = ?;
+
 -- name: InsertAnalyzerEvent :exec
 insert into analyzer_events (
   session_id, event, queue_depth, queue_size, workers, payload_json, created_at
@@ -125,6 +109,14 @@ insert into analysis_jobs (
 ) values (
   ?, ?, ?, ?, 'queued', 0, ?, ?, null, null, null, ?, ?, null
 );
+
+-- name: GetAnalysisJob :one
+select * from analysis_jobs
+where id = ?;
+
+-- name: CountAnalysisJobsByScope :one
+select count(*) from analysis_jobs
+where scope = ?;
 
 -- name: ClaimAnalysisJob :one
 update analysis_jobs

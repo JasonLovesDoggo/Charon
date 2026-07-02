@@ -33,8 +33,8 @@ func (s StoreSink) SaveAnalysisResult(ctx context.Context, req AnalysisRequest, 
 		Commands []string  `json:"commands"`
 		Findings []Finding `json:"findings"`
 	}{
-		Commands: redactedCommands(req.Commands),
-		Findings: RedactFindings(result.Findings),
+		Commands: req.Commands,
+		Findings: result.Findings,
 	})
 	if err != nil {
 		return err
@@ -50,14 +50,10 @@ func (s StoreSink) SaveAnalysisResult(ctx context.Context, req AnalysisRequest, 
 	return s.Store.UpdateSessionAnalysis(ctx, store.UpdateSessionAnalysisParams{
 		RiskLevel:  sql.NullString{String: result.RiskLevel.String(), Valid: result.RiskLevel.Valid()},
 		Confidence: sql.NullString{String: result.Confidence, Valid: result.Confidence != ""},
-		ID:         req.SessionID,
+		SummaryPath: sql.NullString{
+			String: req.SummaryPath,
+			Valid:  req.SummaryPath != "",
+		},
+		ID: req.SessionID,
 	})
-}
-
-func redactedCommands(commands []string) []string {
-	out := make([]string, 0, len(commands))
-	for _, command := range commands {
-		out = append(out, Redact(command))
-	}
-	return out
 }

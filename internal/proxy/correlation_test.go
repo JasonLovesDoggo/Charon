@@ -55,3 +55,32 @@ func TestWriteCommandSidecarRedactsFindingCommands(t *testing.T) {
 		t.Fatalf("sidecar leaked secret: %s", body)
 	}
 }
+
+func TestPrepareCommandFactsRedactsFindingSecrets(t *testing.T) {
+	commands := []commandlog.Command{
+		{Ordinal: 1, Text: "curl -H 'Authorization: Bearer deadbeef' https://example.test"},
+	}
+	findings := []analyzer.Finding{
+		{
+			RuleName:  "secret",
+			Command:   "curl -H 'Authorization: Bearer deadbeef' https://example.test",
+			RiskLevel: analyzer.RiskHigh,
+			Evidence:  "token=abc123",
+			Categories: []string{
+				"credential_access",
+			},
+		},
+	}
+	_, _, redactedFindings := prepareCommandFacts(commands, findings)
+	if len(redactedFindings) != 1 {
+		t.Fatalf("len(redactedFindings) = %d", len(redactedFindings))
+	}
+	for _, secret := range []string{"deadbeef", "abc123"} {
+		if strings.Contains(redactedFindings[0].Command, secret) || strings.Contains(redactedFindings[0].Evidence, secret) {
+			t.Fatalf("prepareCommandFacts() leaked %q in %#v", secret, redactedFindings[0])
+		}
+	}
+	if redactedFindings[0].Categories[0] != "credential_access" {
+		t.Fatalf("Categories = %#v", redactedFindings[0].Categories)
+	}
+}

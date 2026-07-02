@@ -260,6 +260,80 @@ func TestServerClosesClientWhenUpstreamDies(t *testing.T) {
 	waitForStoredSession(t, ctx, st)
 }
 
+func TestServerFinalizesSessionWhenUpstreamUnreachable(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := t.TempDir()
+	proxyHostKey, proxyHostKeyPath := testutil.WritePrivateKey(t, dir, "proxy_host")
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer st.Close()
+
+	// Bind a port then close it so the address has nothing listening: the upstream
+	// dial fails fast and the session must still be finalized in the store.
+	deadListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen(dead upstream) error = %v", err)
+	}
+	deadHost, deadPort := splitHostPort(t, deadListener.Addr().String())
+	deadListener.Close()
+
+	cfg := config.Defaults()
+	cfg.Listen.Address = "127.0.0.1:0"
+	cfg.Listen.HostKeyPath = proxyHostKeyPath
+	cfg.Logs.Directory = dir
+	cfg.Database.Path = ":memory:"
+	cfg.Upstream.Host = deadHost
+	cfg.Upstream.Port = deadPort
+	cfg.Upstream.Username = "demo"
+	cfg.Upstream.Password = "demo"
+	cfg.Upstream.HostKeyFingerprint = "SHA256:unused"
+	cfg.Upstream.Timeout = "2s"
+	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+
+	server, err := NewServer(cfg, st, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen() error = %v", err)
+	}
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- server.Serve(ctx, listener)
+	}()
+	defer func() {
+		cancel()
+		select {
+		case err := <-serveDone:
+			if err != nil {
+				t.Fatalf("Serve() error = %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Serve() did not stop")
+		}
+	}()
+
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+		User:            "alice",
+		Auth:            []ssh.AuthMethod{ssh.Password("alice")},
+		HostKeyCallback: ssh.FixedHostKey(proxyHostKey.PublicKey()),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ssh.Dial(proxy) error = %v", err)
+	}
+	defer client.Close()
+
+	session := waitForStoredSession(t, ctx, st)
+	if !session.EndedAt.Valid {
+		t.Fatalf("aborted session was not finalized: ended_at is null")
+	}
+}
+
 type execUpstream struct {
 	hostKey ssh.Signer
 	events  chan string

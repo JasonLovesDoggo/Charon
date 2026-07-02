@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadValidConfig(t *testing.T) {
@@ -48,6 +49,13 @@ password = "secret"
 	}
 	if cfg.Upstream.Address() != "upstream:2222" {
 		t.Fatalf("Upstream.Address() = %q", cfg.Upstream.Address())
+	}
+	timeout, err := cfg.Upstream.TimeoutDuration()
+	if err != nil {
+		t.Fatalf("Upstream.TimeoutDuration() error = %v", err)
+	}
+	if timeout != 30*time.Second {
+		t.Fatalf("Upstream.TimeoutDuration() = %v", timeout)
 	}
 	lookback, err := cfg.Correlation.LookbackDuration()
 	if err != nil {
@@ -111,6 +119,67 @@ min_risk_for_investigation = "medium"
 	if _, err := LoadProxy(path); err == nil {
 		t.Fatal("LoadProxy() error = nil")
 	}
+}
+
+func TestAnalysisConfigResolveAPIKeyAndActive(t *testing.T) {
+	t.Run("api key set wins over env fallback", func(t *testing.T) {
+		const envName = "CHARON_TEST_ANALYSIS_KEY_CONFIG"
+		t.Setenv(envName, "from-env")
+		cfg := Defaults().Analysis
+		cfg.Enabled = true
+		cfg.APIKey = "from-config"
+		cfg.APIKeyEnv = envName
+
+		if got := cfg.ResolveAPIKey(); got != "from-config" {
+			t.Fatalf("ResolveAPIKey() = %q", got)
+		}
+		if !cfg.Active() {
+			t.Fatal("Active() = false")
+		}
+	})
+
+	t.Run("empty api key falls back to env", func(t *testing.T) {
+		const envName = "CHARON_TEST_ANALYSIS_KEY_ENV"
+		t.Setenv(envName, "from-env")
+		cfg := Defaults().Analysis
+		cfg.Enabled = true
+		cfg.APIKeyEnv = envName
+
+		if got := cfg.ResolveAPIKey(); got != "from-env" {
+			t.Fatalf("ResolveAPIKey() = %q", got)
+		}
+		if !cfg.Active() {
+			t.Fatal("Active() = false")
+		}
+	})
+
+	t.Run("enabled without key is inactive", func(t *testing.T) {
+		const envName = "CHARON_TEST_ANALYSIS_KEY_EMPTY"
+		t.Setenv(envName, "")
+		cfg := Defaults().Analysis
+		cfg.Enabled = true
+		cfg.APIKeyEnv = envName
+
+		if got := cfg.ResolveAPIKey(); got != "" {
+			t.Fatalf("ResolveAPIKey() = %q", got)
+		}
+		if cfg.Active() {
+			t.Fatal("Active() = true")
+		}
+	})
+
+	t.Run("key with disabled flag is inactive", func(t *testing.T) {
+		cfg := Defaults().Analysis
+		cfg.Enabled = false
+		cfg.APIKey = "from-config"
+
+		if got := cfg.ResolveAPIKey(); got != "from-config" {
+			t.Fatalf("ResolveAPIKey() = %q", got)
+		}
+		if cfg.Active() {
+			t.Fatal("Active() = true")
+		}
+	})
 }
 
 func TestLoadRejectsMissingUpstreamAuth(t *testing.T) {
@@ -194,14 +263,20 @@ func TestValidateRejectsBrokenDurations(t *testing.T) {
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
 	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	cfg.Upstream.Timeout = "eventually"
 	cfg.Analysis.Timeout = "eventually"
 
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("Validate() error = nil")
 	}
-	if !strings.Contains(err.Error(), "analysis.timeout") {
-		t.Fatalf("Validate() error = %v", err)
+	for _, want := range []string{
+		"upstream.timeout",
+		"analysis.timeout",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Validate() error = %v, missing %q", err, want)
+		}
 	}
 }
 
@@ -232,6 +307,7 @@ func TestValidateRejectsNonPositiveDurations(t *testing.T) {
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
 	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	cfg.Upstream.Timeout = "0s"
 	cfg.Analysis.Timeout = "0s"
 	cfg.Analysis.BackpressureLogInterval = "-1s"
 	cfg.Correlation.Lookback = "0d"
@@ -241,6 +317,7 @@ func TestValidateRejectsNonPositiveDurations(t *testing.T) {
 		t.Fatal("Validate() error = nil")
 	}
 	for _, want := range []string{
+		"upstream.timeout must be positive",
 		"analysis.timeout must be positive",
 		"analysis.backpressure_log_interval must be positive",
 		"correlation.lookback must be positive",

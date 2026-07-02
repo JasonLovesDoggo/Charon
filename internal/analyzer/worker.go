@@ -79,7 +79,7 @@ func (w Worker) RunOnce(ctx context.Context) (bool, error) {
 	result, err := w.Client.Analyze(ctx, req)
 	if err != nil {
 		if req.SummaryPath != "" {
-			writeAtomic(req.SummaryPath+".error.json", []byte(jsonPayload(map[string]string{"error": err.Error()})+"\n"))
+			writeAtomic(req.SummaryPath, []byte(jsonPayload(map[string]string{"error": err.Error()})+"\n"))
 		}
 		_ = w.Queue.Fail(ctx, job, err)
 		w.logEvent(ctx, Event{
@@ -88,9 +88,6 @@ func (w Worker) RunOnce(ctx context.Context) (bool, error) {
 			PayloadJSON: jsonPayload(map[string]string{"error": err.Error()}),
 		})
 		return true, nil
-	}
-	if req.SummaryPath != "" {
-		writeAtomic(req.SummaryPath, []byte(jsonPayload(result)+"\n"))
 	}
 	if w.Sink != nil {
 		if err := w.Sink.SaveAnalysisResult(ctx, req, result); err != nil {
@@ -115,6 +112,17 @@ func (w Worker) RunOnce(ctx context.Context) (bool, error) {
 	if err := w.Queue.Complete(ctx, job.Row.ID); err != nil {
 		return true, err
 	}
+	// Write the summary sidecar only after the job is durably complete, so a job
+	// that gets rolled back to retry never leaves a valid-looking summary on disk.
+	if req.SummaryPath != "" {
+		writeAtomic(req.SummaryPath, []byte(jsonPayload(result)+"\n"))
+	}
+	w.logger().Info("session analysis available",
+		"session", req.SessionID,
+		"scope", req.Scope,
+		"risk_level", result.RiskLevel.String(),
+		"summary_path", req.SummaryPath,
+	)
 	w.logEvent(ctx, Event{
 		SessionID:   req.SessionID,
 		Event:       "analysis_completed",
@@ -213,11 +221,14 @@ func (w Worker) logEvent(ctx context.Context, event Event) {
 }
 
 func (w Worker) log(msg string, args ...any) {
-	logger := w.Log
-	if logger == nil {
-		logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	w.logger().Error(msg, args...)
+}
+
+func (w Worker) logger() *slog.Logger {
+	if w.Log != nil {
+		return w.Log
 	}
-	logger.Error(msg, args...)
+	return slog.New(slog.NewJSONHandler(os.Stderr, nil))
 }
 
 func (w Worker) workerID() string {

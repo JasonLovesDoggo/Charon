@@ -1,13 +1,15 @@
 package analyzer
 
 import (
+	"bytes"
 	"context"
-	"database/sql"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,6 +59,7 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	defer server.Close()
 
 	summaryPath := filepath.Join(t.TempDir(), "summary.json")
+	var logBuf bytes.Buffer
 	queue := JobQueue{Store: st}
 	if err := queue.Enqueue(ctx, AnalysisRequest{SessionID: "s1", Model: "model", SummaryPath: summaryPath}); err != nil {
 		t.Fatalf("Enqueue() error = %v", err)
@@ -66,6 +69,7 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 		Client:   OpenAICompatibleClient{BaseURL: server.URL},
 		Logger:   StoreLogger{Store: st},
 		Sink:     StoreSink{Store: st},
+		Log:      slog.New(slog.NewJSONHandler(&logBuf, nil)),
 		WorkerID: "worker-1",
 	}
 	ran, err := worker.RunOnce(ctx)
@@ -84,6 +88,21 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	}
 	if session.RiskLevel.String != RiskLow.String() || session.Confidence.String != "high" {
 		t.Fatalf("session analysis = risk %#v confidence %#v", session.RiskLevel, session.Confidence)
+	}
+	if !session.SummaryPath.Valid || session.SummaryPath.String != summaryPath {
+		t.Fatalf("SummaryPath = %#v, want %q", session.SummaryPath, summaryPath)
+	}
+	logs := logBuf.String()
+	for _, want := range []string{
+		"session analysis available",
+		`"session":"s1"`,
+		`"scope":"session"`,
+		`"risk_level":"low"`,
+		summaryPath,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("worker log = %s, missing %q", logs, want)
+		}
 	}
 	events, err := st.ListAnalyzerEvents(ctx, 10)
 	if err != nil {
@@ -110,7 +129,7 @@ func TestWorkerEnqueuesRequesterInvestigationAfterSessionAnalysis(t *testing.T) 
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"summary\":\"ok\",\"risk_level\":\"low\",\"confidence\":\"high\",\"sensitive_data_observed\":\"none\",\"findings\":[]}"}}]}`))
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"summary\":\"ok\",\"risk_level\":\"medium\",\"confidence\":\"high\",\"sensitive_data_observed\":\"none\",\"findings\":[]}"}}]}`))
 	}))
 	defer server.Close()
 
@@ -159,17 +178,24 @@ func TestWorkerEnqueuesRequesterInvestigationAfterSessionAnalysis(t *testing.T) 
 	}
 }
 
-func TestWorkerFailsJobOnProviderError(t *testing.T) {
+func TestWorkerWritesErrorToSummaryAndReplacesItOnRetry(t *testing.T) {
 	ctx := context.Background()
 	st := openAnalyzerStore(t, ctx)
 	defer st.Close()
+	var attempts atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "provider unavailable", http.StatusBadGateway)
+		if attempts.Add(1) == 1 {
+			http.Error(w, "provider unavailable", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"summary\":\"ok\",\"risk_level\":\"low\",\"confidence\":\"high\",\"sensitive_data_observed\":\"none\",\"findings\":[]}"}}]}`))
 	}))
 	defer server.Close()
 
+	now := time.Date(2026, 6, 28, 17, 0, 0, 0, time.UTC)
 	summaryPath := filepath.Join(t.TempDir(), "summary.json")
-	queue := JobQueue{Store: st}
+	queue := JobQueue{Store: st, Now: func() time.Time { return now }}
 	if err := queue.Enqueue(ctx, AnalysisRequest{SessionID: "s1", Model: "model", SummaryPath: summaryPath}); err != nil {
 		t.Fatalf("Enqueue() error = %v", err)
 	}
@@ -186,24 +212,91 @@ func TestWorkerFailsJobOnProviderError(t *testing.T) {
 	if !ran {
 		t.Fatal("RunOnce() ran = false")
 	}
-	body, err := os.ReadFile(summaryPath + ".error.json")
+	body, err := os.ReadFile(summaryPath)
 	if err != nil {
-		t.Fatalf("ReadFile(error sidecar) error = %v", err)
+		t.Fatalf("ReadFile(summary error payload) error = %v", err)
 	}
 	if !strings.Contains(string(body), "status 502") {
-		t.Fatalf("error sidecar = %s", body)
+		t.Fatalf("summary error payload = %s", body)
 	}
-	row, err := st.ClaimAnalysisJob(ctx, store.ClaimAnalysisJobParams{
-		WorkerID:    sql.NullString{String: "worker-2", Valid: true},
-		LockedUntil: sql.NullString{String: "2026-06-28T18:00:00Z", Valid: true},
-		UpdatedAt:   "2026-06-28T18:00:00Z",
-		ClaimNow:    time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339Nano),
+	if _, err := os.Stat(summaryPath + ".error.json"); !os.IsNotExist(err) {
+		t.Fatalf("error sidecar stat err = %v", err)
+	}
+
+	now = now.Add(2 * time.Second)
+	ran, err = worker.RunOnce(ctx)
+	if err != nil {
+		t.Fatalf("RunOnce(retry) error = %v", err)
+	}
+	if !ran {
+		t.Fatal("RunOnce(retry) ran = false")
+	}
+	body, err = os.ReadFile(summaryPath)
+	if err != nil {
+		t.Fatalf("ReadFile(summary success payload) error = %v", err)
+	}
+	if !strings.Contains(string(body), `"summary":"ok"`) || strings.Contains(string(body), `"error"`) {
+		t.Fatalf("summary success payload = %s", body)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("attempts = %d", attempts.Load())
+	}
+}
+
+func TestStoreSinkPersistsSessionFactsAsProvided(t *testing.T) {
+	ctx := context.Background()
+	st := openAnalyzerStore(t, ctx)
+	defer st.Close()
+	insertAnalyzerSession(t, ctx, st, "s1")
+
+	summaryPath := "/logs/s1.llm.summary.json"
+	sink := StoreSink{Store: st, Now: func() time.Time {
+		return time.Date(2026, 6, 28, 17, 1, 0, 0, time.UTC)
+	}}
+	err := sink.SaveAnalysisResult(ctx, AnalysisRequest{
+		SessionID:   "s1",
+		Username:    "alice",
+		SummaryPath: summaryPath,
+		Commands:    []string{"export API_KEY=already-redacted"},
+	}, AnalysisResult{
+		Summary:    "ok",
+		RiskLevel:  RiskMedium,
+		Confidence: "high",
+		Findings: []Finding{
+			{
+				RuleName:  "secret",
+				Command:   "export TOKEN=already-redacted",
+				RiskLevel: RiskHigh,
+				Evidence:  "token=already-redacted",
+			},
+		},
 	})
 	if err != nil {
-		t.Fatalf("ClaimAnalysisJob(retry) error = %v", err)
+		t.Fatalf("SaveAnalysisResult() error = %v", err)
 	}
-	if row.Attempts != 2 {
-		t.Fatalf("Attempts = %d", row.Attempts)
+	rows, err := st.ListCorrelationSummaries(ctx, store.ListCorrelationSummariesParams{
+		LookbackStart: "2026-06-28T00:00:00Z",
+		Username:      "alice",
+		RowLimit:      10,
+	})
+	if err != nil {
+		t.Fatalf("ListCorrelationSummaries() error = %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("len(rows) = %d: %#v", len(rows), rows)
+	}
+	if !strings.Contains(rows[0].FactsJson, "API_KEY=already-redacted") || !strings.Contains(rows[0].FactsJson, "token=already-redacted") {
+		t.Fatalf("FactsJson = %s", rows[0].FactsJson)
+	}
+	if strings.Contains(rows[0].FactsJson, "[REDACTED]") {
+		t.Fatalf("FactsJson was re-redacted: %s", rows[0].FactsJson)
+	}
+	session, err := st.GetSession(ctx, "s1")
+	if err != nil {
+		t.Fatalf("GetSession() error = %v", err)
+	}
+	if !session.SummaryPath.Valid || session.SummaryPath.String != summaryPath {
+		t.Fatalf("SummaryPath = %#v, want %q", session.SummaryPath, summaryPath)
 	}
 }
 
@@ -235,9 +328,9 @@ func TestStoreSinkUpdatesRequesterInvestigation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SaveAnalysisResult() error = %v", err)
 	}
-	summaryJSON, err := st.RequesterInvestigationSummary(ctx, "s1-requester")
+	summaryJSON, err := st.GetRequesterInvestigationSummary(ctx, "s1-requester")
 	if err != nil {
-		t.Fatalf("RequesterInvestigationSummary() error = %v", err)
+		t.Fatalf("GetRequesterInvestigationSummary() error = %v", err)
 	}
 	if !strings.Contains(summaryJSON, "clustered behavior") {
 		t.Fatalf("summary_json = %s", summaryJSON)
