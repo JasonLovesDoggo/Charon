@@ -3,6 +3,8 @@ package analyzer
 import (
 	"strings"
 	"testing"
+
+	"charon/internal/config"
 )
 
 func TestRedactSecrets(t *testing.T) {
@@ -80,6 +82,71 @@ func TestRedactCommonCommandSecrets(t *testing.T) {
 				if strings.Contains(got, secret) {
 					t.Fatalf("Redact() leaked %q in %q", secret, got)
 				}
+			}
+		})
+	}
+}
+
+func TestRedactUnterminatedQuotedSecrets(t *testing.T) {
+	if got := Redact(`password="abc`); got != "password=[REDACTED]" {
+		t.Fatalf("Redact() = %q", got)
+	}
+	if got := Redact(`password="abc"`); got != "password=[REDACTED]" {
+		t.Fatalf("Redact() = %q", got)
+	}
+}
+
+func TestRedactorAppliesCustomRules(t *testing.T) {
+	redactor, err := NewRedactor([]config.RedactionRuleConfig{
+		{Name: "myrule", Pattern: `customer-[0-9]+`},
+	})
+	if err != nil {
+		t.Fatalf("NewRedactor() error = %v", err)
+	}
+	got := redactor.Redact("echo customer-123")
+	if got != "echo [REDACTED_MYRULE]" {
+		t.Fatalf("Redact() = %q", got)
+	}
+}
+
+func TestRedactorAppliesBuiltInsFirst(t *testing.T) {
+	redactor, err := NewRedactor([]config.RedactionRuleConfig{
+		{Name: "secret_value", Pattern: `secret`},
+	})
+	if err != nil {
+		t.Fatalf("NewRedactor() error = %v", err)
+	}
+	got := redactor.Redact("export TOKEN=secret")
+	if got != "export TOKEN=[REDACTED]" {
+		t.Fatalf("Redact() = %q", got)
+	}
+}
+
+func TestNilRedactorUsesBuiltIns(t *testing.T) {
+	var redactor *Redactor
+	got := redactor.Redact("export TOKEN=secret")
+	if strings.Contains(got, "secret") {
+		t.Fatalf("Redact() leaked secret in %q", got)
+	}
+}
+
+func TestNewRedactorRejectsBrokenPattern(t *testing.T) {
+	_, err := NewRedactor([]config.RedactionRuleConfig{
+		{Name: "broken", Pattern: `[`},
+	})
+	if err == nil {
+		t.Fatal("NewRedactor() error = nil")
+	}
+}
+
+func TestNewRedactorRejectsInvalidName(t *testing.T) {
+	for _, name := range []string{"", "Bad-Name"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewRedactor([]config.RedactionRuleConfig{
+				{Name: name, Pattern: `customer-[0-9]+`},
+			})
+			if err == nil {
+				t.Fatal("NewRedactor() error = nil")
 			}
 		})
 	}
