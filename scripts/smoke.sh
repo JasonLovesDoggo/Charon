@@ -158,19 +158,38 @@ docker compose up -d --build upstream proxy
 wait_port 127.0.0.1 2022 "proxy SSH" 60
 wait_port 127.0.0.1 2222 "upstream SSH" 60
 
-ssh_output="$(
-  ssh -i "$key_path" \
-    -p 2022 \
-    -o IdentitiesOnly=yes \
-    -o StrictHostKeyChecking=no \
-    -o UserKnownHostsFile=/dev/null \
-    smoke@127.0.0.1 \
-    "echo smoke-ok" 2>&1
-)" || fail "ssh command failed: $ssh_output"
+# An open TCP port only means the listener is bound; the proxy and the upstream
+# sshd still need a moment before they can complete a full SSH handshake (the
+# proxy dials the upstream per connection, and a just-started sshd may still be
+# settling). Real automation retries a freshly started server, so do the same
+# here instead of racing the very first packet.
+run_ssh_smoke() {
+  local deadline=$((SECONDS + 60))
+  local last=""
+  while true; do
+    if last="$(
+      ssh -i "$key_path" \
+        -p 2022 \
+        -o IdentitiesOnly=yes \
+        -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null \
+        -o ConnectTimeout=5 \
+        smoke@127.0.0.1 \
+        "echo smoke-ok" 2>&1
+    )"; then
+      if [[ "$last" == *"smoke-ok"* ]]; then
+        ssh_output="$last"
+        return 0
+      fi
+    fi
+    if ((SECONDS >= deadline)); then
+      fail "ssh command never returned smoke-ok within 60s: $last"
+    fi
+    sleep 2
+  done
+}
 
-if [[ "$ssh_output" != *"smoke-ok"* ]]; then
-  fail "ssh output did not contain smoke-ok: $ssh_output"
-fi
+run_ssh_smoke
 
 wait_for_raw_log "$logs_dir"
 if ! grep -Fq "echo smoke-ok" "$raw_log"; then
