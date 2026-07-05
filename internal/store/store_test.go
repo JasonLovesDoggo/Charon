@@ -126,6 +126,44 @@ func TestCorrelationSummariesUseRequesterJoinKeys(t *testing.T) {
 	}
 }
 
+func TestInsertRequesterInvestigationJobIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, ctx)
+	defer st.Close()
+
+	investigation := InsertRequesterInvestigationParams{
+		ID:                   "s1-requester",
+		LookbackStart:        "2026-06-28T00:00:00Z",
+		LookbackEnd:          "2026-06-28T17:00:00Z",
+		SourceSessionIdsJson: `["s1"]`,
+		SummaryJson:          `{"status":"queued"}`,
+		CreatedAt:            "2026-06-28T17:00:00Z",
+	}
+	job := InsertAnalysisJobParams{
+		ID:          "requester_investigation:s1-requester",
+		Scope:       "requester_investigation",
+		SessionID:   "s1-requester",
+		RequestJson: `{"scope":"requester_investigation","session_id":"s1-requester"}`,
+		MaxAttempts: 5,
+		NextRunAt:   "2026-06-28T17:00:00Z",
+		CreatedAt:   "2026-06-28T17:00:00Z",
+		UpdatedAt:   "2026-06-28T17:00:00Z",
+	}
+	for range 2 {
+		if err := st.InsertRequesterInvestigationJob(ctx, investigation, job); err != nil {
+			t.Fatalf("InsertRequesterInvestigationJob() error = %v", err)
+		}
+	}
+
+	count, err := st.CountAnalysisJobsByScope(ctx, "requester_investigation")
+	if err != nil {
+		t.Fatalf("CountAnalysisJobsByScope() error = %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("requester job count = %d, want 1", count)
+	}
+}
+
 func openTestStore(t *testing.T, ctx context.Context) *Store {
 	t.Helper()
 	st, err := Open(ctx, ":memory:")

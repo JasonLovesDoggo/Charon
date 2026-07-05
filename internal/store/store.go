@@ -61,7 +61,7 @@ func (s *Store) InsertRequesterInvestigationJob(ctx context.Context, investigati
 		_ = tx.Rollback()
 		return err
 	}
-	if err := queries.InsertAnalysisJob(ctx, job); err != nil {
+	if err := queries.InsertRequesterInvestigationAnalysisJob(ctx, InsertRequesterInvestigationAnalysisJobParams(job)); err != nil {
 		_ = tx.Rollback()
 		return err
 	}

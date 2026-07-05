@@ -13,8 +13,33 @@ where id = ?;
 
 -- name: UpdateSessionAnalysis :exec
 update sessions
-set risk_level = ?, confidence = ?, summary_path = ?
-where id = ?;
+set
+  risk_level = case
+    when (
+      case sqlc.arg(risk_level)
+        when 'none' then 1
+        when 'low' then 2
+        when 'medium' then 3
+        when 'high' then 4
+        when 'critical' then 5
+        else 0
+      end
+    ) > (
+      case risk_level
+        when 'none' then 1
+        when 'low' then 2
+        when 'medium' then 3
+        when 'high' then 4
+        when 'critical' then 5
+        else 0
+      end
+    )
+    then sqlc.arg(risk_level)
+    else risk_level
+  end,
+  confidence = sqlc.arg(confidence),
+  summary_path = sqlc.arg(summary_path)
+where id = sqlc.arg(id);
 
 -- name: GetSession :one
 select * from sessions
@@ -79,7 +104,17 @@ insert into requester_investigations (
   source_session_ids_json, summary_json, created_at
 ) values (
   ?, ?, ?, ?, ?, ?, ?, ?
-);
+)
+on conflict(id) do nothing;
+
+-- name: InsertRequesterInvestigationAnalysisJob :exec
+insert into analysis_jobs (
+  id, scope, session_id, request_json, status, attempts, max_attempts,
+  next_run_at, locked_by, locked_until, last_error, created_at, updated_at, completed_at
+) values (
+  ?, ?, ?, ?, 'queued', 0, ?, ?, null, null, null, ?, ?, null
+)
+on conflict(id) do nothing;
 
 -- name: UpdateRequesterInvestigationSummary :exec
 update requester_investigations

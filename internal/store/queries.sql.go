@@ -389,6 +389,7 @@ insert into requester_investigations (
 ) values (
   ?, ?, ?, ?, ?, ?, ?, ?
 )
+on conflict(id) do nothing
 `
 
 type InsertRequesterInvestigationParams struct {
@@ -412,6 +413,41 @@ func (q *Queries) InsertRequesterInvestigation(ctx context.Context, arg InsertRe
 		arg.SourceSessionIdsJson,
 		arg.SummaryJson,
 		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertRequesterInvestigationAnalysisJob = `-- name: InsertRequesterInvestigationAnalysisJob :exec
+insert into analysis_jobs (
+  id, scope, session_id, request_json, status, attempts, max_attempts,
+  next_run_at, locked_by, locked_until, last_error, created_at, updated_at, completed_at
+) values (
+  ?, ?, ?, ?, 'queued', 0, ?, ?, null, null, null, ?, ?, null
+)
+on conflict(id) do nothing
+`
+
+type InsertRequesterInvestigationAnalysisJobParams struct {
+	ID          string `json:"id"`
+	Scope       string `json:"scope"`
+	SessionID   string `json:"session_id"`
+	RequestJson string `json:"request_json"`
+	MaxAttempts int64  `json:"max_attempts"`
+	NextRunAt   string `json:"next_run_at"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+func (q *Queries) InsertRequesterInvestigationAnalysisJob(ctx context.Context, arg InsertRequesterInvestigationAnalysisJobParams) error {
+	_, err := q.db.ExecContext(ctx, insertRequesterInvestigationAnalysisJob,
+		arg.ID,
+		arg.Scope,
+		arg.SessionID,
+		arg.RequestJson,
+		arg.MaxAttempts,
+		arg.NextRunAt,
+		arg.CreatedAt,
+		arg.UpdatedAt,
 	)
 	return err
 }
@@ -641,8 +677,33 @@ func (q *Queries) UpdateRequesterInvestigationSummary(ctx context.Context, arg U
 
 const updateSessionAnalysis = `-- name: UpdateSessionAnalysis :exec
 update sessions
-set risk_level = ?, confidence = ?, summary_path = ?
-where id = ?
+set
+  risk_level = case
+    when (
+      case ?1
+        when 'none' then 1
+        when 'low' then 2
+        when 'medium' then 3
+        when 'high' then 4
+        when 'critical' then 5
+        else 0
+      end
+    ) > (
+      case risk_level
+        when 'none' then 1
+        when 'low' then 2
+        when 'medium' then 3
+        when 'high' then 4
+        when 'critical' then 5
+        else 0
+      end
+    )
+    then ?1
+    else risk_level
+  end,
+  confidence = ?2,
+  summary_path = ?3
+where id = ?4
 `
 
 type UpdateSessionAnalysisParams struct {
