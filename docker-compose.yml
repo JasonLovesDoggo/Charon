@@ -3,6 +3,12 @@ services:
     build:
       context: .
       dockerfile: deploy/upstream/Dockerfile
+    cpus: "2.0"
+    mem_limit: 2g
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
     ports:
       - "127.0.0.1:2222:22"
     volumes:
@@ -14,11 +20,18 @@ services:
       dockerfile: Dockerfile
     depends_on:
       - upstream
+    cpus: "2.0"
+    mem_limit: 4g
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
     ports:
       - "127.0.0.1:2022:2022"
     environment:
       CHARON_UPSTREAM_HOST: upstream
       CHARON_UPSTREAM_PORT: "22"
+      GOMEMLIMIT: 3500MiB
     command: ["-config", "/etc/charon/charon.toml"]
     volumes:
       - ${CHARON_CONFIG:-./examples/charon.toml}:/etc/charon/charon.toml:ro
@@ -32,12 +45,15 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    cpus: "1.0"
+    mem_limit: 1g
     entrypoint: ["/usr/local/bin/charon-analyzer"]
     command: ["-config", "/etc/charon/charon.toml"]
     depends_on:
       - proxy
     environment:
       CHARON_ANALYZER_API_KEY: ${CHARON_ANALYZER_API_KEY:-}
+      GOMEMLIMIT: 768MiB
     volumes:
       - ${CHARON_CONFIG:-./examples/charon.toml}:/etc/charon/charon.toml:ro
       - ${CHARON_LOGS:-./logs}:/var/log/charon/sessions
