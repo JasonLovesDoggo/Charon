@@ -89,60 +89,84 @@ func bridgeNewChannels(dst channelOpener, channels <-chan ssh.NewChannel, direct
 }
 
 func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Request, upstream ssh.Channel, upstreamRequests <-chan *ssh.Request, stdinLog *sessionInputLog, forwarding config.ForwardingConfig, logger *slog.Logger) {
-	var wg sync.WaitGroup
-	wg.Add(2)
 	upstreamRequestsDone := make(chan struct{})
+	// relayMu orders the final client close after any client request already
+	// being relayed: without it the teardown below could send CHANNEL_CLOSE to
+	// the client between its request (say, exec) reaching the upstream and the
+	// reply making it back, killing the reply for a call that actually ran.
+	var relayMu sync.Mutex
 	// Do not merge these request forwarders: SendRequest with WantReply=true
 	// blocks until the peer replies, so one goroutine serving both directions can
 	// deadlock when both sides have in-flight WantReply requests, such as agent
 	// forwarding or X11 handshakes.
 	go func() {
-		forwardChannelRequests(upstream, clientRequests, forwarding, stdinLog, logger)
+		for req := range clientRequests {
+			relayMu.Lock()
+			forwardChannelRequest(upstream, req, forwarding, stdinLog, logger)
+			relayMu.Unlock()
+		}
+		// clientRequests closes only once the client's channel is fully closed
+		// or its connection died, so nothing more can reach the upstream; close
+		// it too, both to end a session the client abandoned and to unblock the
+		// upstream-side copies below when the upstream never EOFs on its own.
+		upstream.Close()
 	}()
 	go func() {
 		defer close(upstreamRequestsDone)
 		forwardChannelRequests(client, upstreamRequests, forwarding, nil, logger)
 	}()
+	// The client->upstream copy takes no part in the teardown ordering: an
+	// interactive client never EOFs its stdin and hangs up only after it sees
+	// our CHANNEL_CLOSE, so gating the close on this copy would stall teardown
+	// until the whole connection died. It exits once either channel closes.
+	go copyAndCloseWrite(upstream, client, stdinLog)
+	stderrDone := make(chan struct{})
 	go func() {
-		defer wg.Done()
-		copyAndCloseWrite(upstream, client, stdinLog)
-	}()
-	go func() {
-		defer wg.Done()
+		defer close(stderrDone)
 		copyAndCloseWrite(client.Stderr(), upstream.Stderr(), nil)
 	}()
 	copyAndCloseWrite(client, upstream, nil)
-	wg.Wait()
+	<-stderrDone
+	// Both upstream->client streams hit EOF, so the upstream finished, died, or
+	// was closed above. upstreamRequests closes on the upstream's CHANNEL_CLOSE
+	// (or connection teardown) and its forwarder drains it in order, so once it
+	// is done any exit-status is already on the wire and closing the client
+	// cannot lose it.
 	<-upstreamRequestsDone
+	relayMu.Lock()
 	client.Close()
-	upstream.Close()
+	relayMu.Unlock()
 }
 
 func forwardChannelRequests(dst ssh.Channel, requests <-chan *ssh.Request, forwarding config.ForwardingConfig, requestLog *sessionInputLog, logger *slog.Logger) {
 	for req := range requests {
-		if !requestAllowed(req.Type, forwarding) {
-			if req.WantReply {
-				req.Reply(false, nil)
-			}
-			continue
-		}
-		if requestLog != nil && req.Type == "subsystem" {
-			requestLog.Disable()
-		}
-		if requestLog != nil && req.Type == "exec" {
-			logExecRequest(requestLog, req.Payload)
-		}
-		ok, err := dst.SendRequest(req.Type, req.WantReply, req.Payload)
+		forwardChannelRequest(dst, req, forwarding, requestLog, logger)
+	}
+}
+
+func forwardChannelRequest(dst ssh.Channel, req *ssh.Request, forwarding config.ForwardingConfig, requestLog *sessionInputLog, logger *slog.Logger) {
+	if !requestAllowed(req.Type, forwarding) {
 		if req.WantReply {
-			if err != nil {
-				req.Reply(false, nil)
-			} else {
-				req.Reply(ok, nil)
-			}
+			req.Reply(false, nil)
 		}
+		return
+	}
+	if requestLog != nil && req.Type == "subsystem" {
+		requestLog.Disable()
+	}
+	if requestLog != nil && req.Type == "exec" {
+		logExecRequest(requestLog, req.Payload)
+	}
+	ok, err := dst.SendRequest(req.Type, req.WantReply, req.Payload)
+	if req.WantReply {
 		if err != nil {
-			logger.Debug("channel request forwarding failed", "type", req.Type, "err", err)
+			req.Reply(false, nil)
+		} else {
+			req.Reply(ok, nil)
 		}
+	}
+	if err != nil {
+		logger.Debug("channel request forwarding failed", "type", req.Type, "err", err)
 	}
 }
 
