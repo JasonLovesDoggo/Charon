@@ -11,7 +11,9 @@ if [ "${CHARON_SSH_KEYSCAN:-1}" = "1" ]; then
   upstream_host="${CHARON_UPSTREAM_HOST:-upstream}"
   upstream_port="${CHARON_UPSTREAM_PORT:-22}"
   for _ in $(seq 1 30); do
-    if ssh-keyscan -p "$upstream_port" "$upstream_host" >/etc/charon/known_hosts 2>/dev/null; then
+    # The upstream only has an ed25519 host key; scanning just that type avoids
+    # noisy "no matching host key type" negotiation failures for rsa/ecdsa/sk-*.
+    if ssh-keyscan -t ed25519 -p "$upstream_port" "$upstream_host" >/etc/charon/known_hosts 2>/dev/null; then
       break
     fi
     sleep 1

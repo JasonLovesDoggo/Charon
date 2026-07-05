@@ -11,8 +11,10 @@ services:
         hard: 1048576
     ports:
       - "127.0.0.1:2222:22"
-    volumes:
-      - upstream-ssh:/etc/ssh
+    develop:
+      watch:
+        - action: rebuild
+          path: ./deploy/upstream
 
   proxy:
     build:
@@ -38,6 +40,20 @@ services:
       - ${CHARON_LOGS:-./logs}:/var/log/charon/sessions
       - ${CHARON_DATA:-./data}:/var/lib/charon
       - proxy-keys:/etc/charon/keys
+    develop:
+      watch:
+        - action: rebuild
+          path: ./cmd
+        - action: rebuild
+          path: ./internal
+        - action: rebuild
+          path: ./go.mod
+        - action: rebuild
+          path: ./go.sum
+        - action: rebuild
+          path: ./Dockerfile
+        - action: rebuild
+          path: ./deploy/proxy-entrypoint.sh
 
   analyzer:
     profiles: ["analysis"]
@@ -58,7 +74,18 @@ services:
       - ${CHARON_CONFIG:-./examples/charon.toml}:/etc/charon/charon.toml:ro
       - ${CHARON_LOGS:-./logs}:/var/log/charon/sessions
       - ${CHARON_DATA:-./data}:/var/lib/charon
+    develop:
+      watch:
+        - action: rebuild
+          path: ./cmd
+        - action: rebuild
+          path: ./internal
+        - action: rebuild
+          path: ./go.mod
+        - action: rebuild
+          path: ./go.sum
+        - action: rebuild
+          path: ./Dockerfile
 
 volumes:
-  upstream-ssh:
   proxy-keys:
