@@ -388,8 +388,8 @@ func assertRawLogContains(t testing.TB, path string, command string) {
 
 type pipelineLLM struct {
 	t        testing.TB
-	mu       sync.Mutex
 	requests []pipelineLLMRequest
+	mu       sync.Mutex
 }
 
 type pipelineLLMRequest struct {

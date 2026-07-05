@@ -18,16 +18,33 @@ import (
 )
 
 func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedAt time.Time) {
-	raw, err := os.ReadFile(state.rawLogPath)
+	file, err := os.Open(state.rawLogPath)
 	if err != nil {
 		s.logger.Error("read raw session log failed", "session", state.id, "err", err)
+		s.abortSession(ctx, state, endedAt)
 		return
 	}
-	commands := commandlog.ExtractCommands(raw)
-	commandTexts := rawCommandTexts(commands)
-	findings := analyzer.ApplyRules(s.rules, commandTexts)
-	commandFacts, redactedCommands, redactedFindings := prepareCommandFacts(commands, findings)
-	risk := analyzer.MaxRisk(findings)
+	defer file.Close()
+	result, err := commandlog.ExtractCommands(file, commandlog.Limits{
+		// Every command is parsed, rule-scanned, and stored, no matter how long the
+		// session runs. Only a single pasted command (MaxCommandBytes), a pathological
+		// command count (MaxCommands), or a raw-byte flood (MaxRawBytes) truncates and
+		// flags; a merely long, legitimate session does neither.
+		MaxCommandBytes: s.cfg.Analysis.MaxCommandBytes,
+		MaxRawBytes:     s.cfg.Analysis.MaxRawLogBytes,
+		MaxCommands:     s.cfg.Analysis.MaxCommands,
+	})
+	if err != nil {
+		s.logger.Error("extract commands failed", "session", state.id, "err", err)
+		s.abortSession(ctx, state, endedAt)
+		return
+	}
+	commands := result.Commands
+	commandFacts, redactedCommands, redactedFindings := prepareCommandFacts(commands, s.rules, s.redactor)
+	if result.Truncated && !hasOversizedInputFinding(redactedFindings) {
+		redactedFindings = append(redactedFindings, oversizedInputFinding(""))
+	}
+	risk := analyzer.MaxRisk(redactedFindings)
 	commandLogPath, err := writeCommandSidecar(state.rawLogPath, commandFacts)
 	if err != nil {
 		s.logger.Error("write command sidecar failed", "session", state.id, "err", err)
@@ -40,8 +57,9 @@ func (s *Server) finalizeSession(ctx context.Context, state sessionState, endedA
 			PublicKeyFingerprint: state.publicKeyFingerprint,
 			Scope:                analyzer.ScopeSession,
 			EndedAt:              endedAt.Format(time.RFC3339Nano),
-			Commands:             limitStringsBytes(redactedCommands, s.cfg.Analysis.MaxTranscriptBytes),
+			Commands:             limitTranscriptForLLM(redactedCommands, s.cfg.Analysis.MaxTranscriptBytes),
 			RuleFindings:         redactedFindings,
+			Truncated:            result.Truncated,
 			SummaryPath:          sidecarPath(state.rawLogPath, "llm.summary.json"),
 			RequesterSummaryPath: sidecarPath(state.rawLogPath, "requester.llm.summary.json"),
 		}); err != nil {
@@ -112,13 +130,29 @@ type commandFact struct {
 	Ordinal          int
 }
 
-func prepareCommandFacts(commands []commandlog.Command, findings []analyzer.Finding) ([]commandFact, []string, []analyzer.Finding) {
+const (
+	oversizedInputRuleName = "oversized_input"
+	oversizedInputEvidence = "input exceeded the configured analysis cap and was truncated before rule scanning"
+)
+
+func prepareCommandFacts(commands []commandlog.Command, rules []analyzer.Rule, redactor *analyzer.Redactor) ([]commandFact, []string, []analyzer.Finding) {
 	facts := make([]commandFact, 0, len(commands))
 	redactedCommands := make([]string, 0, len(commands))
 	var redactedFindings []analyzer.Finding
 	for _, command := range commands {
-		redacted := analyzer.Redact(command.Text)
-		commandFindings := redactFindingsForCommand(command.Text, redacted, findings)
+		redacted := redactor.Redact(command.Text)
+		findings := analyzer.ApplyRulesToCommand(rules, command.Text)
+		commandFindings := make([]analyzer.Finding, 0, len(findings)+1)
+		for _, finding := range findings {
+			finding.Command = redacted
+			finding.Categories = append([]string(nil), finding.Categories...)
+			finding.AttackTechniques = append([]string(nil), finding.AttackTechniques...)
+			finding.Evidence = redactor.Redact(finding.Evidence)
+			commandFindings = append(commandFindings, finding)
+		}
+		if command.Truncated {
+			commandFindings = append(commandFindings, oversizedInputFinding(redacted))
+		}
 		fact := commandFact{
 			Ordinal:          command.Ordinal,
 			Redacted:         redacted,
@@ -135,19 +169,23 @@ func prepareCommandFacts(commands []commandlog.Command, findings []analyzer.Find
 	return facts, redactedCommands, redactedFindings
 }
 
-func redactFindingsForCommand(command string, redacted string, findings []analyzer.Finding) []analyzer.Finding {
-	var out []analyzer.Finding
-	for _, finding := range findings {
-		if finding.Command != command {
-			continue
-		}
-		finding.Command = redacted
-		finding.Categories = append([]string(nil), finding.Categories...)
-		finding.AttackTechniques = append([]string(nil), finding.AttackTechniques...)
-		finding.Evidence = analyzer.Redact(finding.Evidence)
-		out = append(out, finding)
+func oversizedInputFinding(command string) analyzer.Finding {
+	return analyzer.Finding{
+		RuleName:   oversizedInputRuleName,
+		Command:    command,
+		RiskLevel:  analyzer.RiskMedium,
+		Categories: []string{"defense_evasion"},
+		Evidence:   oversizedInputEvidence,
 	}
-	return out
+}
+
+func hasOversizedInputFinding(findings []analyzer.Finding) bool {
+	for _, finding := range findings {
+		if finding.RuleName == oversizedInputRuleName && finding.Evidence == oversizedInputEvidence {
+			return true
+		}
+	}
+	return false
 }
 
 func writeCommandSidecar(rawPath string, commands []commandFact) (string, error) {
@@ -172,14 +210,6 @@ func writeCommandSidecar(rawPath string, commands []commandFact) (string, error)
 		}
 	}
 	return path, nil
-}
-
-func rawCommandTexts(commands []commandlog.Command) []string {
-	out := make([]string, 0, len(commands))
-	for _, command := range commands {
-		out = append(out, command.Text)
-	}
-	return out
 }
 
 func sidecarPath(rawPath string, suffix string) string {
@@ -223,24 +253,25 @@ func findingsJSON(v any) string {
 	return string(body)
 }
 
-func limitStringsBytes(values []string, maxBytes int64) []string {
+// limitTranscriptForLLM returns the leading commands whose combined size fits
+// within maxBytes. The full transcript is still stored per-command and every
+// rule finding is sent to the analyzer separately, so this only bounds the LLM
+// request payload (token cost); it never hides a flagged command from analysis.
+func limitTranscriptForLLM(commands []string, maxBytes int64) []string {
 	if maxBytes < 1 {
 		return nil
 	}
+	out := make([]string, 0, len(commands))
 	var used int64
-	out := make([]string, 0, len(values))
-	for _, value := range values {
+	for _, command := range commands {
+		if used > 0 && used+int64(len(command)) > maxBytes {
+			break
+		}
+		out = append(out, command)
+		used += int64(len(command))
 		if used >= maxBytes {
 			break
 		}
-		remaining := maxBytes - used
-		if int64(len(value)) <= remaining {
-			out = append(out, value)
-			used += int64(len(value))
-			continue
-		}
-		out = append(out, value[:remaining])
-		break
 	}
 	return out
 }

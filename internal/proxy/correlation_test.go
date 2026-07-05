@@ -3,28 +3,13 @@ package proxy
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"charon/internal/analyzer"
 	"charon/internal/commandlog"
 )
-
-func TestLimitStringsBytes(t *testing.T) {
-	got := limitStringsBytes([]string{"abc", "def", "ghi"}, 5)
-	want := []string{"abc", "de"}
-	if len(got) != len(want) {
-		t.Fatalf("len(got) = %d, want %d: %#v", len(got), len(want), got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("got[%d] = %q, want %q", i, got[i], want[i])
-		}
-	}
-	if got := limitStringsBytes([]string{"abc"}, 0); got != nil {
-		t.Fatalf("limitStringsBytes() = %#v", got)
-	}
-}
 
 func TestWriteCommandSidecarRedactsFindingCommands(t *testing.T) {
 	rawPath := filepath.Join(t.TempDir(), "session.stdin.raw")
@@ -34,15 +19,15 @@ func TestWriteCommandSidecarRedactsFindingCommands(t *testing.T) {
 	commands := []commandlog.Command{
 		{Ordinal: 1, Text: "export TOKEN=rule-secret"},
 	}
-	findings := []analyzer.Finding{
+	rules := []analyzer.Rule{
 		{
-			RuleName:  "secret",
-			Command:   "export TOKEN=rule-secret",
+			Name:      "secret",
+			Pattern:   regexp.MustCompile(`TOKEN=`),
 			RiskLevel: analyzer.RiskHigh,
 			Evidence:  "token=rule-secret",
 		},
 	}
-	facts, _, _ := prepareCommandFacts(commands, findings)
+	facts, _, _ := prepareCommandFacts(commands, rules, nil)
 	path, err := writeCommandSidecar(rawPath, facts)
 	if err != nil {
 		t.Fatalf("writeCommandSidecar() error = %v", err)
@@ -60,10 +45,10 @@ func TestPrepareCommandFactsRedactsFindingSecrets(t *testing.T) {
 	commands := []commandlog.Command{
 		{Ordinal: 1, Text: "curl -H 'Authorization: Bearer deadbeef' https://example.test"},
 	}
-	findings := []analyzer.Finding{
+	rules := []analyzer.Rule{
 		{
-			RuleName:  "secret",
-			Command:   "curl -H 'Authorization: Bearer deadbeef' https://example.test",
+			Name:      "secret",
+			Pattern:   regexp.MustCompile(`curl`),
 			RiskLevel: analyzer.RiskHigh,
 			Evidence:  "token=abc123",
 			Categories: []string{
@@ -71,7 +56,7 @@ func TestPrepareCommandFactsRedactsFindingSecrets(t *testing.T) {
 			},
 		},
 	}
-	_, _, redactedFindings := prepareCommandFacts(commands, findings)
+	_, _, redactedFindings := prepareCommandFacts(commands, rules, nil)
 	if len(redactedFindings) != 1 {
 		t.Fatalf("len(redactedFindings) = %d", len(redactedFindings))
 	}
@@ -82,5 +67,32 @@ func TestPrepareCommandFactsRedactsFindingSecrets(t *testing.T) {
 	}
 	if redactedFindings[0].Categories[0] != "credential_access" {
 		t.Fatalf("Categories = %#v", redactedFindings[0].Categories)
+	}
+}
+
+func TestPrepareCommandFactsKeepsDuplicateCommandFindingsSeparate(t *testing.T) {
+	commands := []commandlog.Command{
+		{Ordinal: 1, Text: "cat /etc/shadow"},
+		{Ordinal: 2, Text: "cat /etc/shadow"},
+	}
+	rules := []analyzer.Rule{
+		{
+			Name:      "shadow",
+			Pattern:   regexp.MustCompile(`/etc/shadow`),
+			RiskLevel: analyzer.RiskHigh,
+			Evidence:  "reads shadow",
+		},
+	}
+	facts, _, redactedFindings := prepareCommandFacts(commands, rules, nil)
+	if len(redactedFindings) != 2 {
+		t.Fatalf("len(redactedFindings) = %d, want 2: %#v", len(redactedFindings), redactedFindings)
+	}
+	for i, fact := range facts {
+		if fact.Risk != analyzer.RiskHigh {
+			t.Fatalf("facts[%d].Risk = %s, want high", i, fact.Risk)
+		}
+		if len(fact.Evidence) != 1 {
+			t.Fatalf("facts[%d].Evidence = %#v, want one finding", i, fact.Evidence)
+		}
 	}
 }

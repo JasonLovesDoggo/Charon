@@ -23,6 +23,7 @@ type Server struct {
 	store         *store.Store
 	logger        *slog.Logger
 	rules         []analyzer.Rule
+	redactor      *analyzer.Redactor
 	cfg           config.Config
 }
 
@@ -39,6 +40,10 @@ func NewServer(cfg config.Config, st *store.Store, logger *slog.Logger) (*Server
 	if err != nil {
 		return nil, err
 	}
+	redactor, err := analyzer.NewRedactor(cfg.Analysis.RedactionRules)
+	if err != nil {
+		return nil, err
+	}
 	if logger == nil {
 		logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	}
@@ -48,6 +53,7 @@ func NewServer(cfg config.Config, st *store.Store, logger *slog.Logger) (*Server
 		hostSigner:    hostSigner,
 		store:         st,
 		rules:         rules,
+		redactor:      redactor,
 		logger:        logger,
 	}, nil
 }
@@ -85,13 +91,19 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	}
 }
 
+// handleTCPConn runs one proxied SSH connection end to end: authenticate the
+// client against us, open a matching connection to the single upstream, bridge
+// the two in both directions while logging the client's stdin, and finalize the
+// session (extraction, rules, analysis enqueue) once either side hangs up. Any
+// failure before the bridge is up still finalizes the session row via
+// abortSession so it never lingers with a NULL ended_at.
 func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
-	connAuth := s.authenticator.ForConnection()
+
+	// Phase 1: complete the SSH handshake with the client (we are the server here).
 	serverConfig := &ssh.ServerConfig{
-		PublicKeyCallback: connAuth.PublicKeyCallback,
-		PasswordCallback:  connAuth.PasswordCallback,
-		AuthLogCallback:   connAuth.AuthLogCallback,
+		PublicKeyCallback: s.authenticator.PublicKeyCallback,
+		PasswordCallback:  s.authenticator.PasswordCallback,
 		MaxAuthTries:      4,
 	}
 	serverConfig.AddHostKey(s.hostSigner)
@@ -103,6 +115,8 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	}
 	defer clientConn.Close()
 
+	// Phase 2: open the per-session stdin log and record the session row. From
+	// here on, error paths must abortSession so the row gets an ended_at.
 	startedAt := time.Now().UTC()
 	username := clientConn.User()
 	authMethod := clientConn.Permissions.Extensions["auth_method"]
@@ -124,6 +138,9 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	}
 	s.createSession(ctx, state)
 
+	// Phase 3: dial and handshake to the upstream as a client. abortCtx is
+	// detached from ctx so that a proxy shutdown mid-connection still lets us
+	// write the terminal session row.
 	abortCtx := context.WithoutCancel(ctx)
 	timeout, err := s.cfg.Upstream.TimeoutDuration()
 	if err != nil {
@@ -156,11 +173,17 @@ func (s *Server) handleTCPConn(ctx context.Context, conn net.Conn) {
 	}
 	defer upstreamConn.Close()
 
+	// Phase 4: bridge both directions. Global requests and new channels are
+	// forwarded each way; only the client->upstream direction tees stdin into the
+	// session log (the nil arg on the reverse direction).
 	go bridgeGlobalRequests(upstreamConn, requests, s.cfg.Forwarding, s.logger)
 	go bridgeGlobalRequests(clientConn, upstreamRequests, s.cfg.Forwarding, s.logger)
 	go bridgeNewChannels(upstreamConn, channels, downstreamToUpstream, sessionLog, s.cfg.Forwarding, s.logger)
 	go bridgeNewChannels(clientConn, upstreamChannels, upstreamToDownstream, nil, s.cfg.Forwarding, s.logger)
 
+	// Phase 5: when either side closes, tear down and finalize. finalizeCtx is
+	// detached from ctx (so a shutdown does not abort analysis mid-write) but
+	// bounded to 30s so teardown can never hang the connection goroutine.
 	waitForEitherConnection(clientConn, upstreamConn)
 	_ = sessionLog.Close()
 	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -174,19 +197,16 @@ type sshWaitCloser interface {
 }
 
 func waitForEitherConnection(a sshWaitCloser, b sshWaitCloser) {
-	done := make(chan struct{}, 2)
+	aDone := make(chan struct{})
 	go func() {
 		_ = a.Wait()
-		done <- struct{}{}
+		_ = b.Close()
+		close(aDone)
 	}()
-	go func() {
-		_ = b.Wait()
-		done <- struct{}{}
-	}()
-	<-done
-	_ = a.Close()
+	_ = b.Wait()
 	_ = b.Close()
-	<-done
+	_ = a.Close()
+	<-aDone
 }
 
 type sessionState struct {
