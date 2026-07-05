@@ -7,17 +7,18 @@ This document covers the operational behavior that matters once the proxy is run
 Each client SSH connection writes one raw stdin file:
 
 ```text
-<log_dir>/<safe_username>/<timestamp>_<session_id>.stdin.raw
+<log_dir>/<safe_username>/<timestamp>_<session_id>/stdin.raw
 ```
 
-When the session ends, Charon's per-session artifacts are exactly:
+When the session ends, Charon's per-session artifacts live in that session
+directory (`<log_dir>/<safe_username>/<timestamp>_<session_id>/`) and are exactly:
 
-- `<session>.stdin.raw`: raw stdin bytes.
-- `<session>.commands.jsonl`: redacted commands, hashes, static rule hits, and evidence.
-- `<session>.llm.summary.json`: per-session model assessment. After a failed analysis it contains `{"error":...}` until a retry succeeds.
-- `<session>.requester.llm.summary.json`: cross-session requester assessment, only when a cross-session investigation ran.
+- `stdin.raw`: raw stdin bytes.
+- `stdin.commands.jsonl`: redacted commands, hashes, static rule hits, and evidence.
+- `stdin.llm.summary.json`: per-session model assessment. After a failed analysis it contains `{"error":...}` until a retry succeeds.
+- `stdin.requester.llm.summary.json`: cross-session requester assessment, only when a cross-session investigation ran.
 
-There is no static `<session>.summary.json` sidecar.
+There is no static `stdin.summary.json` sidecar.
 
 Raw logs are sensitive. Treat the log directory like production secrets.
 

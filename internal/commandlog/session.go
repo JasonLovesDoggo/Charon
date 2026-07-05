@@ -25,16 +25,22 @@ func Open(directory string, username string, now time.Time) (*SessionLog, error)
 	if err != nil {
 		return nil, err
 	}
+	// Each session gets its own directory, <user>/<timestamp>_<id>/, so its raw
+	// log and the sidecars derived from it (stdin.commands.jsonl, stdin.llm.
+	// summary.json, ...) group together instead of sharing a long filename prefix.
 	safeUser := safePathSegment(username)
 	userDir := filepath.Join(directory, safeUser)
-	if err := os.MkdirAll(userDir, 0o700); err != nil {
+	sessionDir := filepath.Join(userDir, fmt.Sprintf("%s_%s", now.UTC().Format("20060102T150405Z"), id))
+	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
 		return nil, err
 	}
 	if err := os.Chmod(userDir, 0o700); err != nil {
 		return nil, err
 	}
-	name := fmt.Sprintf("%s_%s.stdin.raw", now.UTC().Format("20060102T150405Z"), id)
-	path := filepath.Join(userDir, name)
+	if err := os.Chmod(sessionDir, 0o700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(sessionDir, "stdin.raw")
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err

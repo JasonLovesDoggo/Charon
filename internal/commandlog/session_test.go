@@ -28,8 +28,16 @@ func TestOpenWritesRawBytesWithRestrictedPermissions(t *testing.T) {
 	if string(body) != "printf 'hello'\n" {
 		t.Fatalf("log body = %q", body)
 	}
-	if !strings.Contains(log.Path, filepath.Join("alice_example.com", "20260628T170000Z_")) {
-		t.Fatalf("log path = %q", log.Path)
+	// Layout: <user>/<timestamp>_<id>/stdin.raw
+	if filepath.Base(log.Path) != "stdin.raw" {
+		t.Fatalf("log file = %q, want stdin.raw", log.Path)
+	}
+	sessionDir := filepath.Dir(log.Path)
+	if !strings.HasPrefix(filepath.Base(sessionDir), "20260628T170000Z_") {
+		t.Fatalf("session dir = %q, want 20260628T170000Z_<id>", sessionDir)
+	}
+	if filepath.Base(filepath.Dir(sessionDir)) != "alice_example.com" {
+		t.Fatalf("user dir = %q, want alice_example.com", filepath.Dir(sessionDir))
 	}
 	info, err := os.Stat(log.Path)
 	if err != nil {

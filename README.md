@@ -98,17 +98,18 @@ The proxy uses `golang.org/x/crypto/ssh` directly because wrappers hide too much
 Every SSH connection gets a raw stdin log file under:
 
 ```text
-<log_dir>/<safe_username>/<timestamp>_<session_id>.stdin.raw
+<log_dir>/<safe_username>/<timestamp>_<session_id>/stdin.raw
 ```
 
-When the session ends, the per-session artifacts are:
+Each session gets its own directory, so all of its artifacts group together
+inside `<log_dir>/<safe_username>/<timestamp>_<session_id>/`:
 
-- `<session>.stdin.raw`
-- `<session>.commands.jsonl`
-- `<session>.llm.summary.json`, containing `{"error":...}` after a failed analysis until a retry succeeds
-- `<session>.requester.llm.summary.json`, only when a cross-session investigation ran
+- `stdin.raw`
+- `stdin.commands.jsonl`
+- `stdin.llm.summary.json`, containing `{"error":...}` after a failed analysis until a retry succeeds
+- `stdin.requester.llm.summary.json`, only when a cross-session investigation ran
 
-There is no static `<session>.summary.json` sidecar.
+There is no static `stdin.summary.json` sidecar.
 
 The session index is SQLite with sqlc-generated query code. Cross-session correlation joins by both `username` and `public_key_fingerprint`, then unions matches into one requester graph.
 
