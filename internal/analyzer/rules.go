@@ -68,29 +68,29 @@ func (r *RiskLevel) UnmarshalJSON(data []byte) error {
 type Rule struct {
 	Pattern          *regexp.Regexp
 	Name             string
-	RiskLevel        RiskLevel
 	Evidence         string
 	Categories       []string
 	AttackTechniques []string
+	RiskLevel        RiskLevel
 }
 
 type Finding struct {
 	RuleName         string    `json:"rule_name"`
 	Command          string    `json:"command"`
-	RiskLevel        RiskLevel `json:"risk_level"`
 	Evidence         string    `json:"evidence"`
 	Categories       []string  `json:"categories"`
 	AttackTechniques []string  `json:"attack_techniques"`
+	RiskLevel        RiskLevel `json:"risk_level"`
 }
 
 func (f *Finding) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		RuleName         string          `json:"rule_name"`
 		Command          string          `json:"command"`
-		RiskLevel        RiskLevel       `json:"risk_level"`
 		Evidence         string          `json:"evidence"`
 		Categories       json.RawMessage `json:"categories"`
 		AttackTechniques json.RawMessage `json:"attack_techniques"`
+		RiskLevel        RiskLevel       `json:"risk_level"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -140,22 +140,20 @@ func CompileRules(cfg []config.StaticRuleConfig) ([]Rule, error) {
 	return rules, nil
 }
 
-func ApplyRules(rules []Rule, commands []string) []Finding {
+func ApplyRulesToCommand(rules []Rule, command string) []Finding {
 	var findings []Finding
-	for _, command := range commands {
-		for _, rule := range rules {
-			if !rule.Pattern.MatchString(command) {
-				continue
-			}
-			findings = append(findings, Finding{
-				RuleName:         rule.Name,
-				Command:          command,
-				RiskLevel:        rule.RiskLevel,
-				Categories:       append([]string(nil), rule.Categories...),
-				AttackTechniques: append([]string(nil), rule.AttackTechniques...),
-				Evidence:         rule.Evidence,
-			})
+	for _, rule := range rules {
+		if !rule.Pattern.MatchString(command) {
+			continue
 		}
+		findings = append(findings, Finding{
+			RuleName:         rule.Name,
+			Command:          command,
+			RiskLevel:        rule.RiskLevel,
+			Categories:       append([]string(nil), rule.Categories...),
+			AttackTechniques: append([]string(nil), rule.AttackTechniques...),
+			Evidence:         rule.Evidence,
+		})
 	}
 	return findings
 }
