@@ -26,7 +26,13 @@ const (
 	downstreamToUpstream channelDirection = iota
 	upstreamToDownstream
 
-	copyBufferSize = 64 * 1024
+	// golang.org/x/crypto/ssh caps a single channel packet at channelMaxPacket =
+	// 1 << 15 (32 KiB). A channel Read can still coalesce several buffered packets
+	// up to the 2 MiB window into one call, so a larger buffer would occasionally
+	// copy more per iteration; we size to one packet to keep per-connection memory
+	// low (two pooled buffers per channel) and accept the extra copy iterations on
+	// bulk transfers, which are not the proxy's bottleneck.
+	copyBufferSize = 32 * 1024
 )
 
 var copyBufferPool = sync.Pool{
@@ -84,8 +90,12 @@ func bridgeNewChannels(dst channelOpener, channels <-chan ssh.NewChannel, direct
 
 func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Request, upstream ssh.Channel, upstreamRequests <-chan *ssh.Request, stdinLog *sessionInputLog, forwarding config.ForwardingConfig, logger *slog.Logger) {
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(2)
 	upstreamRequestsDone := make(chan struct{})
+	// Do not merge these request forwarders: SendRequest with WantReply=true
+	// blocks until the peer replies, so one goroutine serving both directions can
+	// deadlock when both sides have in-flight WantReply requests, such as agent
+	// forwarding or X11 handshakes.
 	go func() {
 		forwardChannelRequests(upstream, clientRequests, forwarding, stdinLog, logger)
 	}()
@@ -99,12 +109,9 @@ func bridgeAcceptedChannel(client ssh.Channel, clientRequests <-chan *ssh.Reques
 	}()
 	go func() {
 		defer wg.Done()
-		copyAndCloseWrite(client, upstream, nil)
-	}()
-	go func() {
-		defer wg.Done()
 		copyAndCloseWrite(client.Stderr(), upstream.Stderr(), nil)
 	}()
+	copyAndCloseWrite(client, upstream, nil)
 	wg.Wait()
 	<-upstreamRequestsDone
 	client.Close()
