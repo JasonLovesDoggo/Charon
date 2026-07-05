@@ -40,6 +40,7 @@ type AnalysisResult struct {
 }
 
 type NotableCommand struct {
-	Command string `json:"command"`
-	Reason  string `json:"reason"`
+	Command      string `json:"command"`
+	CommandIndex int    `json:"command_index"`
+	Reason       string `json:"reason"`
 }

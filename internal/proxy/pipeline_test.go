@@ -455,8 +455,8 @@ func (l *pipelineLLM) handleSession(w http.ResponseWriter, body string, payload 
 		l.fail(w, "session payload scope = %q", payload.Scope)
 		return
 	}
-	if len(payload.Commands) != 1 || payload.Commands[0] != pipelineRedactedCommand {
-		l.fail(w, "session commands = %#v, want %q", payload.Commands, pipelineRedactedCommand)
+	if len(payload.Commands) != 1 || payload.Commands[0].Command != pipelineRedactedCommand || payload.Commands[0].Index != 1 {
+		l.fail(w, "session commands = %#v, want index 1 %q", payload.Commands, pipelineRedactedCommand)
 		return
 	}
 	if !strings.Contains(body, "[REDACTED]") {
@@ -594,12 +594,17 @@ type pipelineChatRequest struct {
 }
 
 type pipelinePromptPayload struct {
-	SessionID            string             `json:"session_id"`
-	Username             string             `json:"username"`
-	PublicKeyFingerprint string             `json:"public_key_fingerprint,omitempty"`
-	Scope                string             `json:"scope,omitempty"`
-	Instructions         string             `json:"instructions"`
-	Commands             []string           `json:"commands"`
-	RuleFindings         []analyzer.Finding `json:"rule_findings"`
-	SessionSummaries     []analyzer.Summary `json:"session_summaries,omitempty"`
+	SessionID            string                  `json:"session_id"`
+	Username             string                  `json:"username"`
+	PublicKeyFingerprint string                  `json:"public_key_fingerprint,omitempty"`
+	Scope                string                  `json:"scope,omitempty"`
+	Instructions         string                  `json:"instructions"`
+	Commands             []pipelinePromptCommand `json:"commands"`
+	RuleFindings         []analyzer.Finding      `json:"rule_findings"`
+	SessionSummaries     []analyzer.Summary      `json:"session_summaries,omitempty"`
+}
+
+type pipelinePromptCommand struct {
+	Index   int    `json:"index"`
+	Command string `json:"command"`
 }

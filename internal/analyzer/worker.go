@@ -77,6 +77,7 @@ func (w Worker) RunOnce(ctx context.Context) (bool, error) {
 		})
 		return true, nil
 	}
+	w.logger().Info("analyzing session", "session", req.SessionID, "scope", req.Scope, "commands", len(req.Commands))
 	result, err := w.Client.Analyze(ctx, req)
 	if err != nil {
 		if req.SummaryPath != "" {

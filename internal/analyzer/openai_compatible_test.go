@@ -29,7 +29,7 @@ func TestOpenAICompatibleClientAnalyze(t *testing.T) {
 			SensitiveDataObserved: "possible",
 			Narrative:             "The session read files that commonly contain credentials. That is high risk because exposed secrets can enable follow-on access.",
 			NotableCommands: []NotableCommand{
-				{Command: "cat /etc/shadow", Reason: "reads local password hashes"},
+				{Command: "cat /etc/shadow", CommandIndex: 1, Reason: "reads local password hashes"},
 			},
 			Categories:         []string{"credential_access"},
 			AttackTechniques:   []string{"T1003"},
@@ -65,6 +65,9 @@ func TestOpenAICompatibleClientAnalyze(t *testing.T) {
 	if result.Narrative == "" || len(result.NotableCommands) != 1 || len(result.RecommendedActions) != 1 {
 		t.Fatalf("operator fields = %#v", result)
 	}
+	if result.NotableCommands[0].CommandIndex != 1 {
+		t.Fatalf("CommandIndex = %d", result.NotableCommands[0].CommandIndex)
+	}
 	if seenAuth != "Bearer secret" {
 		t.Fatalf("Authorization = %q", seenAuth)
 	}
@@ -80,6 +83,10 @@ func TestOpenAICompatibleClientAnalyze(t *testing.T) {
 		"Base conclusions ONLY",
 		"oversized_input",
 		"Do not invent hosts",
+		"command_index",
+		"single short headline sentence",
+		"must not restate the summary verbatim",
+		"must not simply repeat the narrative",
 	} {
 		if !strings.Contains(seenBody.Messages[0].Content, want) {
 			t.Fatalf("system prompt missing %q: %s", want, seenBody.Messages[0].Content)
@@ -95,13 +102,16 @@ func TestOpenAICompatibleClientAnalyze(t *testing.T) {
 	if len(payload.RuleFindings) != 1 {
 		t.Fatalf("RuleFindings = %#v", payload.RuleFindings)
 	}
-	if payload.Commands[1] != "export API_KEY=already-redacted" {
-		t.Fatalf("Commands[1] = %q", payload.Commands[1])
+	if payload.Commands[0].Index != 1 || payload.Commands[0].Command != "cat /etc/shadow" {
+		t.Fatalf("Commands[0] = %#v", payload.Commands[0])
+	}
+	if payload.Commands[1].Index != 2 || payload.Commands[1].Command != "export API_KEY=already-redacted" {
+		t.Fatalf("Commands[1] = %#v", payload.Commands[1])
 	}
 	if payload.RuleFindings[0].Command != "export TOKEN=already-redacted" || payload.RuleFindings[0].Evidence != "token=already-redacted" {
 		t.Fatalf("RuleFindings[0] = %#v", payload.RuleFindings[0])
 	}
-	for _, want := range []string{"truncated at the analysis cap", "oversized_input", "do not inflate risk"} {
+	for _, want := range []string{"commands.jsonl", "command_index", "truncated at the analysis cap", "oversized_input", "do not inflate risk"} {
 		if !strings.Contains(payload.Instructions, want) {
 			t.Fatalf("instructions missing %q: %s", want, payload.Instructions)
 		}
@@ -265,6 +275,9 @@ func TestOpenAICompatibleClientAnalyzeDecodesOperatorFields(t *testing.T) {
 	if len(result.NotableCommands) != 1 || result.NotableCommands[0].Reason != "changes SSH login trust" {
 		t.Fatalf("NotableCommands = %#v", result.NotableCommands)
 	}
+	if result.NotableCommands[0].CommandIndex != 0 {
+		t.Fatalf("CommandIndex = %d", result.NotableCommands[0].CommandIndex)
+	}
 	if len(result.Categories) != 1 || result.Categories[0] != "persistence" {
 		t.Fatalf("Categories = %#v", result.Categories)
 	}
@@ -273,6 +286,34 @@ func TestOpenAICompatibleClientAnalyzeDecodesOperatorFields(t *testing.T) {
 	}
 	if len(result.RecommendedActions) != 1 || result.RecommendedActions[0] != "review authorized_keys change" {
 		t.Fatalf("RecommendedActions = %#v", result.RecommendedActions)
+	}
+}
+
+func TestOpenAICompatibleClientAnalyzeDecodesNotableCommandIndexes(t *testing.T) {
+	result, err := decodeAnalysisResult(`{
+		"summary":"indexed commands",
+		"risk_level":"medium",
+		"confidence":"high",
+		"sensitive_data_observed":"none",
+		"notable_commands":[
+			{"command":"cat /etc/shadow","command_index":1,"reason":"reads password hashes"},
+			{"command":"id","command_index":"2","reason":"checks privileges"},
+			{"command":"whoami","reason":"old summary format"},
+			{"command":"uptime","command_index":{},"reason":"bad index should not break decode"}
+		],
+		"findings":[]
+	}`)
+	if err != nil {
+		t.Fatalf("decodeAnalysisResult() error = %v", err)
+	}
+	if len(result.NotableCommands) != 4 {
+		t.Fatalf("NotableCommands = %#v", result.NotableCommands)
+	}
+	wantIndexes := []int{1, 2, 0, 0}
+	for i, want := range wantIndexes {
+		if result.NotableCommands[i].CommandIndex != want {
+			t.Fatalf("NotableCommands[%d].CommandIndex = %d, want %d", i, result.NotableCommands[i].CommandIndex, want)
+		}
 	}
 }
 
@@ -328,15 +369,20 @@ type seenChatRequest struct {
 }
 
 type seenPromptPayload struct {
-	SessionID            string    `json:"session_id"`
-	Username             string    `json:"username"`
-	PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
-	Scope                string    `json:"scope,omitempty"`
-	Instructions         string    `json:"instructions"`
-	Commands             []string  `json:"commands"`
-	RuleFindings         []Finding `json:"rule_findings"`
-	SessionSummaries     []Summary `json:"session_summaries,omitempty"`
-	Truncated            bool      `json:"truncated,omitempty"`
+	SessionID            string              `json:"session_id"`
+	Username             string              `json:"username"`
+	PublicKeyFingerprint string              `json:"public_key_fingerprint,omitempty"`
+	Scope                string              `json:"scope,omitempty"`
+	Instructions         string              `json:"instructions"`
+	Commands             []seenPromptCommand `json:"commands"`
+	RuleFindings         []Finding           `json:"rule_findings"`
+	SessionSummaries     []Summary           `json:"session_summaries,omitempty"`
+	Truncated            bool                `json:"truncated,omitempty"`
+}
+
+type seenPromptCommand struct {
+	Index   int    `json:"index"`
+	Command string `json:"command"`
 }
 
 func decodeSeenPrompt(t *testing.T, request seenChatRequest) seenPromptPayload {
