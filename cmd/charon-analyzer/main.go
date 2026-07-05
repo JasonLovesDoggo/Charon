@@ -48,7 +48,7 @@ func run(ctx context.Context, args []string) error {
 			logger.Info("llm analysis disabled", "reason", "analysis.enabled is false")
 			return nil
 		}
-		logger.Info("llm analysis disabled", "reason", "missing api key", "api_key_env", cfg.Analysis.APIKeyEnv)
+		logger.Info("llm analysis disabled", "reason", "missing api key", "api_key_env", config.AnalyzerAPIKeyEnv)
 		return nil
 	}
 	apiKey := cfg.Analysis.ResolveAPIKey()

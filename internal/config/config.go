@@ -62,7 +62,6 @@ type AnalysisConfig struct {
 	Provider                string                `toml:"provider"`
 	BaseURL                 string                `toml:"base_url"`
 	APIKey                  string                `toml:"api_key"`
-	APIKeyEnv               string                `toml:"api_key_env"`
 	Timeout                 string                `toml:"timeout"`
 	BackpressureLogInterval string                `toml:"backpressure_log_interval"`
 	StaticRules             []StaticRuleConfig    `toml:"static_rules"`
@@ -172,7 +171,6 @@ func Defaults() Config {
 		Analysis: AnalysisConfig{
 			Provider:                "openai_compatible",
 			BaseURL:                 "https://openrouter.ai/api/v1",
-			APIKeyEnv:               "CHARON_ANALYZER_API_KEY",
 			Timeout:                 "30s",
 			Workers:                 1,
 			BackpressureLogInterval: "30s",
@@ -344,11 +342,18 @@ func (a AnalysisConfig) TimeoutDuration() (time.Duration, error) {
 	return time.ParseDuration(a.Timeout)
 }
 
+// AnalyzerAPIKeyEnv is the environment variable the analyzer reads its API key
+// from when analysis.api_key is not set in the config file.
+const AnalyzerAPIKeyEnv = "CHARON_ANALYZER_API_KEY"
+
+// ResolveAPIKey returns the analyzer API key, preferring an explicit
+// analysis.api_key in the config and otherwise falling back to the
+// CHARON_ANALYZER_API_KEY environment variable.
 func (a AnalysisConfig) ResolveAPIKey() string {
 	if a.APIKey != "" {
 		return a.APIKey
 	}
-	return os.Getenv(a.APIKeyEnv)
+	return os.Getenv(AnalyzerAPIKeyEnv)
 }
 
 func (a AnalysisConfig) Active() bool {

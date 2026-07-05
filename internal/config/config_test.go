@@ -104,7 +104,6 @@ path = "/data/charon.db"
 enabled = true
 provider = "openai_compatible"
 base_url = "https://openrouter.ai/api/v1"
-api_key_env = "CHARON_ANALYZER_API_KEY"
 timeout = "30s"
 workers = 1
 backpressure_log_interval = "30s"
@@ -136,12 +135,10 @@ min_risk_for_investigation = "medium"
 
 func TestAnalysisConfigResolveAPIKeyAndActive(t *testing.T) {
 	t.Run("api key set wins over env fallback", func(t *testing.T) {
-		const envName = "CHARON_TEST_ANALYSIS_KEY_CONFIG"
-		t.Setenv(envName, "from-env")
+		t.Setenv(AnalyzerAPIKeyEnv, "from-env")
 		cfg := Defaults().Analysis
 		cfg.Enabled = true
 		cfg.APIKey = "from-config"
-		cfg.APIKeyEnv = envName
 
 		if got := cfg.ResolveAPIKey(); got != "from-config" {
 			t.Fatalf("ResolveAPIKey() = %q", got)
@@ -152,11 +149,9 @@ func TestAnalysisConfigResolveAPIKeyAndActive(t *testing.T) {
 	})
 
 	t.Run("empty api key falls back to env", func(t *testing.T) {
-		const envName = "CHARON_TEST_ANALYSIS_KEY_ENV"
-		t.Setenv(envName, "from-env")
+		t.Setenv(AnalyzerAPIKeyEnv, "from-env")
 		cfg := Defaults().Analysis
 		cfg.Enabled = true
-		cfg.APIKeyEnv = envName
 
 		if got := cfg.ResolveAPIKey(); got != "from-env" {
 			t.Fatalf("ResolveAPIKey() = %q", got)
@@ -167,11 +162,9 @@ func TestAnalysisConfigResolveAPIKeyAndActive(t *testing.T) {
 	})
 
 	t.Run("enabled without key is inactive", func(t *testing.T) {
-		const envName = "CHARON_TEST_ANALYSIS_KEY_EMPTY"
-		t.Setenv(envName, "")
+		t.Setenv(AnalyzerAPIKeyEnv, "")
 		cfg := Defaults().Analysis
 		cfg.Enabled = true
-		cfg.APIKeyEnv = envName
 
 		if got := cfg.ResolveAPIKey(); got != "" {
 			t.Fatalf("ResolveAPIKey() = %q", got)
