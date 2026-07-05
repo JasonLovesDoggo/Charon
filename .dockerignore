@@ -15,3 +15,6 @@ deploy/keys
 coverage.out
 coverage.txt
 .env
+# Keep the lab seed data (its fake app/.env would otherwise be caught by .env above).
+!deploy/upstream/seed
+!deploy/upstream/seed/**

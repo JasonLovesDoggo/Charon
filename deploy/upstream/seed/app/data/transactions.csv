@@ -1,0 +1,4 @@
+id,customer,amount,status
+1001,3,42.00,settled
+1002,7,19.99,settled
+1003,1,7.50,refunded
