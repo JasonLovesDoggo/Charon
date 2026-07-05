@@ -44,7 +44,12 @@ func TestAuthenticatorAcceptsBcryptPassword(t *testing.T) {
 	runAuthClient(t, auth, "alice", ssh.Password("secret"))
 }
 
-func TestAuthenticatorDeniesPasswordAfterRejectedPublicKey(t *testing.T) {
+// A user that has an authorized key but presents the wrong one must still be
+// able to fall back to a valid password. This mirrors real SSH clients, which
+// probe every agent key (each a failed public-key attempt) before offering a
+// password. Blocking the fallback here would lock out legitimate users without
+// stopping any attacker, who would simply skip the key step entirely.
+func TestAuthenticatorPasswordFallbackAfterRejectedPublicKey(t *testing.T) {
 	rightSigner := testutil.NewSigner(t)
 	wrongSigner := testutil.NewSigner(t)
 	auth := newTestAuthenticator(t, []config.UserConfig{{
@@ -53,26 +58,37 @@ func TestAuthenticatorDeniesPasswordAfterRejectedPublicKey(t *testing.T) {
 		AuthorizedKeys: []string{string(ssh.MarshalAuthorizedKey(rightSigner.PublicKey()))},
 	}})
 
-	err := runAuthClientErr(t, auth, "alice", ssh.PublicKeys(wrongSigner), ssh.Password("secret"))
+	runAuthClient(t, auth, "alice", ssh.PublicKeys(wrongSigner), ssh.Password("secret"))
+}
+
+func TestAuthenticatorDeniesWrongPassword(t *testing.T) {
+	auth := newTestAuthenticator(t, []config.UserConfig{{
+		Username: "alice",
+		Password: "secret",
+	}})
+
+	err := runAuthClientErr(t, auth, "alice", ssh.Password("wrong"))
 	if err == nil {
-		t.Fatal("runAuthClientErr() error = nil")
+		t.Fatal("runAuthClientErr() error = nil, want auth failure")
 	}
 }
 
-func TestAuthenticatorFailedPublicKeyIsPerConnection(t *testing.T) {
-	rightSigner := testutil.NewSigner(t)
-	wrongSigner := testutil.NewSigner(t)
+// An unknown username is still rejected. The timing-guard bcrypt against the
+// dummy hash runs first (so response time does not leak user existence), but it
+// must never grant access.
+func TestAuthenticatorDeniesUnknownUser(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("GenerateFromPassword() error = %v", err)
+	}
 	auth := newTestAuthenticator(t, []config.UserConfig{{
-		Username:       "alice",
-		Password:       "secret",
-		AuthorizedKeys: []string{string(ssh.MarshalAuthorizedKey(rightSigner.PublicKey()))},
+		Username:     "alice",
+		PasswordHash: string(hash),
 	}})
 
-	err := runAuthClientErr(t, auth, "alice", ssh.PublicKeys(wrongSigner), ssh.Password("secret"))
-	if err == nil {
-		t.Fatal("first runAuthClientErr() error = nil")
+	if err := runAuthClientErr(t, auth, "mallory", ssh.Password("secret")); err == nil {
+		t.Fatal("runAuthClientErr() error = nil, want unknown-user rejection")
 	}
-	runAuthClient(t, auth, "alice", ssh.Password("secret"))
 }
 
 func newTestAuthenticator(t *testing.T, users []config.UserConfig) *Authenticator {
@@ -109,11 +125,9 @@ func runAuthClientErr(t *testing.T, auth *Authenticator, username string, method
 		}
 		defer conn.Close()
 
-		connAuth := auth.ForConnection()
 		serverConfig := &ssh.ServerConfig{
-			PublicKeyCallback: connAuth.PublicKeyCallback,
-			PasswordCallback:  connAuth.PasswordCallback,
-			AuthLogCallback:   connAuth.AuthLogCallback,
+			PublicKeyCallback: auth.PublicKeyCallback,
+			PasswordCallback:  auth.PasswordCallback,
 		}
 		serverConfig.AddHostKey(hostSigner)
 		sshConn, chans, reqs, err := ssh.NewServerConn(conn, serverConfig)
