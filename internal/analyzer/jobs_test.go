@@ -3,6 +3,8 @@ package analyzer
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +56,20 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	insertAnalyzerSession(t, ctx, st, "s1")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"summary\":\"ok\",\"risk_level\":\"low\",\"confidence\":\"high\",\"sensitive_data_observed\":\"none\",\"findings\":[]}"}}]}`))
+		writeChatCompletion(t, w, AnalysisResult{
+			Summary:               "ok",
+			RiskLevel:             RiskLow,
+			Confidence:            "high",
+			SensitiveDataObserved: "none",
+			Narrative:             "The session listed files and checked the working directory. No rule findings were triggered, so it looks routine.",
+			NotableCommands: []NotableCommand{
+				{Command: "ls -la", Reason: "mundane directory inspection"},
+			},
+			Categories:         []string{"discovery"},
+			AttackTechniques:   []string{},
+			RecommendedActions: []string{"no action needed"},
+			Findings:           []Finding{},
+		})
 	}))
 	defer server.Close()
 
@@ -82,6 +97,17 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 	if _, err := os.Stat(summaryPath); err != nil {
 		t.Fatalf("summary sidecar was not written: %v", err)
 	}
+	body, err := os.ReadFile(summaryPath)
+	if err != nil {
+		t.Fatalf("ReadFile(summary sidecar) error = %v", err)
+	}
+	var result AnalysisResult
+	if err := json.Unmarshal(body, &result); err != nil {
+		t.Fatalf("summary sidecar JSON decode error = %v: %s", err, body)
+	}
+	if result.Narrative == "" || len(result.NotableCommands) != 1 || len(result.RecommendedActions) != 1 {
+		t.Fatalf("summary sidecar result = %#v", result)
+	}
 	session, err := st.GetSession(ctx, "s1")
 	if err != nil {
 		t.Fatalf("GetSession() error = %v", err)
@@ -98,6 +124,9 @@ func TestWorkerPersistsCompletionToStore(t *testing.T) {
 		`"session":"s1"`,
 		`"scope":"session"`,
 		`"risk_level":"low"`,
+		`"narrative":"The session listed files and checked the working directory. No rule findings were triggered, so it looks routine."`,
+		`"notable_command_count":1`,
+		`"finding_count":0`,
 		summaryPath,
 	} {
 		if !strings.Contains(logs, want) {
@@ -243,6 +272,13 @@ func TestWorkerWritesErrorToSummaryAndReplacesItOnRetry(t *testing.T) {
 	}
 }
 
+func TestAnalysisLogNarrativeTruncates(t *testing.T) {
+	got := analysisLogNarrative(AnalysisResult{Narrative: strings.Repeat("a", 250)})
+	if len(got) != 200 {
+		t.Fatalf("len(analysisLogNarrative) = %d, want 200", len(got))
+	}
+}
+
 func TestStoreSinkPersistsSessionFactsAsProvided(t *testing.T) {
 	ctx := context.Background()
 	st := openAnalyzerStore(t, ctx)
@@ -297,6 +333,43 @@ func TestStoreSinkPersistsSessionFactsAsProvided(t *testing.T) {
 	}
 	if !session.SummaryPath.Valid || session.SummaryPath.String != summaryPath {
 		t.Fatalf("SummaryPath = %#v, want %q", session.SummaryPath, summaryPath)
+	}
+}
+
+func TestStoreSinkDoesNotDowngradeRuleRisk(t *testing.T) {
+	ctx := context.Background()
+	st := openAnalyzerStore(t, ctx)
+	defer st.Close()
+	err := st.CreateSession(ctx, store.CreateSessionParams{
+		ID:           "s1",
+		Username:     "alice",
+		AuthMethod:   "password",
+		UpstreamAddr: "upstream:22",
+		StartedAt:    "2026-06-28T17:00:00Z",
+		RawLogPath:   "/logs/s1",
+		RiskLevel:    sql.NullString{String: RiskCritical.String(), Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("CreateSession() error = %v", err)
+	}
+
+	err = StoreSink{Store: st}.SaveAnalysisResult(ctx, AnalysisRequest{
+		SessionID: "s1",
+		Username:  "alice",
+	}, AnalysisResult{
+		Summary:    "routine",
+		RiskLevel:  RiskNone,
+		Confidence: "high",
+	})
+	if err != nil {
+		t.Fatalf("SaveAnalysisResult() error = %v", err)
+	}
+	session, err := st.GetSession(ctx, "s1")
+	if err != nil {
+		t.Fatalf("GetSession() error = %v", err)
+	}
+	if session.RiskLevel.String != RiskCritical.String() {
+		t.Fatalf("RiskLevel = %#v, want %q", session.RiskLevel, RiskCritical.String())
 	}
 }
 

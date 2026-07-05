@@ -11,11 +11,11 @@ import (
 
 type RequesterInvestigationInput struct {
 	EndedAt              time.Time
-	Risk                 RiskLevel
 	SessionID            string
 	Username             string
 	PublicKeyFingerprint string
 	SummaryPath          string
+	Risk                 RiskLevel
 }
 
 func EnqueueRequesterInvestigation(ctx context.Context, st *store.Store, analysis config.AnalysisConfig, correlation config.CorrelationConfig, input RequesterInvestigationInput) error {

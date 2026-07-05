@@ -67,7 +67,7 @@ func (c OpenAICompatibleClient) send(ctx context.Context, chatReq chatCompletion
 		return chatCompletionResponse{}, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var chatResp chatCompletionResponse
-	if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&chatResp); err != nil {
 		return chatCompletionResponse{}, err
 	}
 	return chatResp, nil
@@ -117,7 +117,9 @@ func chatContent(resp chatCompletionResponse) (string, error) {
 
 const defaultOpenAICompatibleBaseURL = "https://openrouter.ai/api/v1"
 
-const systemPrompt = `You assess SSH session command risk. Return only valid JSON with exactly these top-level keys: summary, risk_level, confidence, sensitive_data_observed, findings. risk_level must be one of none, low, medium, high, critical. confidence must be one of low, medium, high. sensitive_data_observed must be a string such as "none" or a concise description, never a boolean or array. findings must be an array of objects with rule_name, command, risk_level, categories, attack_techniques, and evidence. Preserve security-relevant facts for cross-session correlation.`
+const systemPrompt = `You assess SSH session command risk for a human operator. Return only strict JSON with exactly these top-level keys: summary, risk_level, confidence, sensitive_data_observed, narrative, notable_commands, categories, attack_techniques, recommended_actions, findings. risk_level must be one of none, low, medium, high, critical. confidence must be one of low, medium, high. sensitive_data_observed must be a string such as "none" or a concise description, never a boolean or array. narrative must be 2-4 plain-English sentences explaining what happened, how bad it is, why, and what to do next. notable_commands must be an array of objects with command and reason, using only specific redacted commands from the input that materially drove the verdict. categories, attack_techniques, and recommended_actions must be arrays of strings. findings must be an array of objects with rule_name, command, risk_level, categories, attack_techniques, and evidence. Base conclusions ONLY on the provided commands, rule_findings, and session_summaries. If truncated is true, state explicitly in narrative that input was truncated at the analysis cap and treat unexplained bulk input as suspicious. A synthetic rule finding named oversized_input means the proxy saw more input than the configured analysis cap and only the retained/redacted portion is available. If there are zero findings and only mundane commands, say plainly that the session looks routine and set risk_level accordingly. Do not invent hosts, files, accounts, credentials, or actions that are not in the transcript. Preserve security-relevant facts for cross-session correlation.`
+
+const userInstructions = `For session scope, summarize commands, touched files, remote hosts, accounts, privilege changes, data movement, and evidence. For requester_investigation scope, include source session IDs, shared username/key evidence, a timeline, escalation links across sessions, and aggregate risk. Base conclusions only on the supplied commands, rule_findings, and session_summaries. When truncated is true, say the input was truncated at the analysis cap and treat unexplained bulk input as suspicious. A synthetic oversized_input rule finding means the proxy saw more input than the configured analysis cap. If there are no findings and the commands are mundane, say it looks routine and do not inflate risk. Do not invent facts.`
 
 func userPrompt(req AnalysisRequest) string {
 	payload := struct {
@@ -129,6 +131,7 @@ func userPrompt(req AnalysisRequest) string {
 		Commands             []string  `json:"commands"`
 		RuleFindings         []Finding `json:"rule_findings"`
 		SessionSummaries     []Summary `json:"session_summaries,omitempty"`
+		Truncated            bool      `json:"truncated,omitempty"`
 	}{
 		SessionID:            req.SessionID,
 		Username:             req.Username,
@@ -137,7 +140,8 @@ func userPrompt(req AnalysisRequest) string {
 		Commands:             req.Commands,
 		RuleFindings:         req.RuleFindings,
 		SessionSummaries:     req.SessionSummaries,
-		Instructions:         "For session scope, summarize commands, touched files, remote hosts, accounts, privilege changes, data movement, and evidence. For requester_investigation scope, include source session IDs, shared username/key evidence, a timeline, escalation links across sessions, and aggregate risk. Preserve concrete facts needed for later correlation. Do not invent facts.",
+		Truncated:            req.Truncated,
+		Instructions:         userInstructions,
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -164,10 +168,15 @@ func validateAnalysisResult(result AnalysisResult) error {
 func decodeAnalysisResult(content string) (AnalysisResult, error) {
 	var raw struct {
 		Summary               string          `json:"summary"`
-		RiskLevel             RiskLevel       `json:"risk_level"`
 		Confidence            string          `json:"confidence"`
+		Narrative             string          `json:"narrative"`
 		SensitiveDataObserved json.RawMessage `json:"sensitive_data_observed"`
+		NotableCommands       json.RawMessage `json:"notable_commands"`
+		Categories            json.RawMessage `json:"categories"`
+		AttackTechniques      json.RawMessage `json:"attack_techniques"`
+		RecommendedActions    json.RawMessage `json:"recommended_actions"`
 		Findings              []Finding       `json:"findings"`
+		RiskLevel             RiskLevel       `json:"risk_level"`
 	}
 	if err := json.Unmarshal([]byte(content), &raw); err != nil {
 		return AnalysisResult{}, err
@@ -176,17 +185,69 @@ func decodeAnalysisResult(content string) (AnalysisResult, error) {
 	if err != nil {
 		return AnalysisResult{}, err
 	}
+	notableCommands, err := notableCommandsFromJSON(raw.NotableCommands)
+	if err != nil {
+		return AnalysisResult{}, fmt.Errorf("decode analysis notable_commands: %w", err)
+	}
+	categories, err := stringListFromJSON(raw.Categories)
+	if err != nil {
+		return AnalysisResult{}, fmt.Errorf("decode analysis categories: %w", err)
+	}
+	techniques, err := stringListFromJSON(raw.AttackTechniques)
+	if err != nil {
+		return AnalysisResult{}, fmt.Errorf("decode analysis attack_techniques: %w", err)
+	}
+	actions, err := stringListFromJSON(raw.RecommendedActions)
+	if err != nil {
+		return AnalysisResult{}, fmt.Errorf("decode analysis recommended_actions: %w", err)
+	}
+	if notableCommands == nil {
+		notableCommands = []NotableCommand{}
+	}
+	if categories == nil {
+		categories = []string{}
+	}
+	if techniques == nil {
+		techniques = []string{}
+	}
+	if actions == nil {
+		actions = []string{}
+	}
 	result := AnalysisResult{
 		Summary:               raw.Summary,
 		RiskLevel:             raw.RiskLevel,
 		Confidence:            raw.Confidence,
 		SensitiveDataObserved: observed,
+		Narrative:             raw.Narrative,
+		NotableCommands:       notableCommands,
+		Categories:            categories,
+		AttackTechniques:      techniques,
+		RecommendedActions:    actions,
 		Findings:              raw.Findings,
 	}
 	if err := validateAnalysisResult(result); err != nil {
 		return AnalysisResult{}, err
 	}
 	return result, nil
+}
+
+func notableCommandsFromJSON(raw json.RawMessage) ([]NotableCommand, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var items []NotableCommand
+	if err := json.Unmarshal(raw, &items); err == nil {
+		return items, nil
+	}
+	var commands []string
+	if err := json.Unmarshal(raw, &commands); err == nil {
+		items = make([]NotableCommand, 0, len(commands))
+		for _, command := range commands {
+			items = append(items, NotableCommand{Command: command})
+		}
+		return items, nil
+	}
+	return nil, fmt.Errorf("unsupported JSON type: %s", raw)
 }
 
 func normalizeSensitiveDataObserved(raw json.RawMessage) (string, error) {

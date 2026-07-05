@@ -13,8 +13,8 @@ import (
 func TestShouldInvestigateRequester(t *testing.T) {
 	tests := []struct {
 		name         string
-		risk         RiskLevel
 		threshold    string
+		risk         RiskLevel
 		summaryCount int
 		want         bool
 	}{

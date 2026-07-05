@@ -5,21 +5,22 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"charon/internal/config"
 )
 
 type Worker struct {
-	Queue              JobQueue
-	Client             OpenAICompatibleClient
 	Logger             EventLogger
 	Sink               ResultSink
-	Analysis           config.AnalysisConfig
-	Correlation        config.CorrelationConfig
 	Log                *slog.Logger
 	Now                func() time.Time
+	Queue              JobQueue
 	WorkerID           string
+	Client             OpenAICompatibleClient
+	Correlation        config.CorrelationConfig
+	Analysis           config.AnalysisConfig
 	PollInterval       time.Duration
 	LeaseDuration      time.Duration
 	BacklogLogInterval time.Duration
@@ -121,6 +122,9 @@ func (w Worker) RunOnce(ctx context.Context) (bool, error) {
 		"session", req.SessionID,
 		"scope", req.Scope,
 		"risk_level", result.RiskLevel.String(),
+		"narrative", analysisLogNarrative(result),
+		"notable_command_count", len(result.NotableCommands),
+		"finding_count", len(result.Findings),
 		"summary_path", req.SummaryPath,
 	)
 	w.logEvent(ctx, Event{
@@ -247,4 +251,19 @@ func (w Worker) workerCount() int {
 		return w.WorkerCount
 	}
 	return 1
+}
+
+func analysisLogNarrative(result AnalysisResult) string {
+	text := strings.TrimSpace(result.Narrative)
+	if text == "" {
+		text = strings.TrimSpace(result.Summary)
+	}
+	if len(text) <= 200 {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) <= 200 {
+		return text
+	}
+	return string(runes[:200])
 }

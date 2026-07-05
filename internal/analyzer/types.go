@@ -13,6 +13,7 @@ type AnalysisRequest struct {
 	Commands             []string  `json:"commands"`
 	RuleFindings         []Finding `json:"rule_findings"`
 	SessionSummaries     []Summary `json:"session_summaries,omitempty"`
+	Truncated            bool      `json:"truncated,omitempty"`
 }
 
 type Summary struct {
@@ -20,15 +21,25 @@ type Summary struct {
 	Username             string    `json:"username"`
 	PublicKeyFingerprint string    `json:"public_key_fingerprint,omitempty"`
 	StartedAt            string    `json:"started_at"`
-	RiskLevel            RiskLevel `json:"risk_level,omitempty"`
 	SummaryJSON          string    `json:"summary_json"`
 	FactsJSON            string    `json:"facts_json"`
+	RiskLevel            RiskLevel `json:"risk_level,omitempty"`
 }
 
 type AnalysisResult struct {
-	Summary               string    `json:"summary"`
-	RiskLevel             RiskLevel `json:"risk_level"`
-	Confidence            string    `json:"confidence"`
-	SensitiveDataObserved string    `json:"sensitive_data_observed"`
-	Findings              []Finding `json:"findings"`
+	Summary               string           `json:"summary"`
+	Confidence            string           `json:"confidence"`
+	SensitiveDataObserved string           `json:"sensitive_data_observed"`
+	Narrative             string           `json:"narrative"`
+	NotableCommands       []NotableCommand `json:"notable_commands"`
+	Categories            []string         `json:"categories"`
+	AttackTechniques      []string         `json:"attack_techniques"`
+	RecommendedActions    []string         `json:"recommended_actions"`
+	Findings              []Finding        `json:"findings"`
+	RiskLevel             RiskLevel        `json:"risk_level"`
+}
+
+type NotableCommand struct {
+	Command string `json:"command"`
+	Reason  string `json:"reason"`
 }
