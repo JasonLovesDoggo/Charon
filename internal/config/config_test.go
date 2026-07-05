@@ -78,6 +78,19 @@ func TestLoadShippedExamples(t *testing.T) {
 	}
 }
 
+func TestDefaultsSetsMaxCommandBytes(t *testing.T) {
+	cfg := Defaults()
+	if cfg.Analysis.MaxCommandBytes != 65536 {
+		t.Fatalf("Analysis.MaxCommandBytes = %d", cfg.Analysis.MaxCommandBytes)
+	}
+	if cfg.Analysis.MaxCommands != 10000 {
+		t.Fatalf("Analysis.MaxCommands = %d", cfg.Analysis.MaxCommands)
+	}
+	if cfg.Analysis.MaxRawLogBytes != 64<<20 {
+		t.Fatalf("Analysis.MaxRawLogBytes = %d", cfg.Analysis.MaxRawLogBytes)
+	}
+}
+
 func TestLoadAnalyzerConfigDoesNotRequireProxyConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "charon.toml")
@@ -352,6 +365,9 @@ func TestValidateRejectsUnknownRiskLevels(t *testing.T) {
 func TestValidateRejectsBrokenAnalysisLimits(t *testing.T) {
 	cfg := validTestConfig()
 	cfg.Analysis.MaxTranscriptBytes = 0
+	cfg.Analysis.MaxCommandBytes = 0
+	cfg.Analysis.MaxRawLogBytes = 0
+	cfg.Analysis.MaxCommands = 0
 	cfg.Analysis.Provider = "native"
 	cfg.Analysis.Redact = false
 
@@ -361,8 +377,33 @@ func TestValidateRejectsBrokenAnalysisLimits(t *testing.T) {
 	}
 	for _, want := range []string{
 		"analysis.max_transcript_bytes",
+		"analysis.max_command_bytes",
+		"analysis.max_raw_log_bytes",
+		"analysis.max_commands",
 		"analysis.provider",
 		"analysis.redact=false",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Validate() error = %v, missing %q", err, want)
+		}
+	}
+}
+
+func TestValidateRejectsBrokenRedactionRules(t *testing.T) {
+	cfg := validTestConfig()
+	cfg.Analysis.RedactionRules = []RedactionRuleConfig{
+		{Name: "", Pattern: "[a-z]+"},
+		{Name: "Bad-Name", Pattern: "("},
+	}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil")
+	}
+	for _, want := range []string{
+		"analysis.redaction_rules[0].name",
+		"analysis.redaction_rules[1].name",
+		"analysis.redaction_rules[1].pattern",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("Validate() error = %v, missing %q", err, want)

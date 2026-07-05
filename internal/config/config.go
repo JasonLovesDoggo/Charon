@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -56,19 +57,23 @@ type ForwardingConfig struct {
 }
 
 type AnalysisConfig struct {
-	Screener                AnalysisModelConfig `toml:"screener"`
-	Investigator            AnalysisModelConfig `toml:"investigator"`
-	Provider                string              `toml:"provider"`
-	BaseURL                 string              `toml:"base_url"`
-	APIKey                  string              `toml:"api_key"`
-	APIKeyEnv               string              `toml:"api_key_env"`
-	Timeout                 string              `toml:"timeout"`
-	BackpressureLogInterval string              `toml:"backpressure_log_interval"`
-	StaticRules             []StaticRuleConfig  `toml:"static_rules"`
-	MaxTranscriptBytes      int64               `toml:"max_transcript_bytes"`
-	Workers                 int                 `toml:"workers"`
-	Redact                  bool                `toml:"redact"`
-	Enabled                 bool                `toml:"enabled"`
+	Screener                AnalysisModelConfig   `toml:"screener"`
+	Investigator            AnalysisModelConfig   `toml:"investigator"`
+	Provider                string                `toml:"provider"`
+	BaseURL                 string                `toml:"base_url"`
+	APIKey                  string                `toml:"api_key"`
+	APIKeyEnv               string                `toml:"api_key_env"`
+	Timeout                 string                `toml:"timeout"`
+	BackpressureLogInterval string                `toml:"backpressure_log_interval"`
+	StaticRules             []StaticRuleConfig    `toml:"static_rules"`
+	RedactionRules          []RedactionRuleConfig `toml:"redaction_rules"`
+	MaxTranscriptBytes      int64                 `toml:"max_transcript_bytes"`
+	MaxCommandBytes         int64                 `toml:"max_command_bytes"`
+	MaxRawLogBytes          int64                 `toml:"max_raw_log_bytes"`
+	MaxCommands             int                   `toml:"max_commands"`
+	Workers                 int                   `toml:"workers"`
+	Redact                  bool                  `toml:"redact"`
+	Enabled                 bool                  `toml:"enabled"`
 }
 
 type AnalysisModelConfig struct {
@@ -83,6 +88,11 @@ type StaticRuleConfig struct {
 	Evidence         string   `toml:"evidence"`
 	Categories       []string `toml:"categories"`
 	AttackTechniques []string `toml:"attack_techniques"`
+}
+
+type RedactionRuleConfig struct {
+	Name    string `toml:"name"`
+	Pattern string `toml:"pattern"`
 }
 
 type CorrelationConfig struct {
@@ -167,6 +177,9 @@ func Defaults() Config {
 			Workers:                 1,
 			BackpressureLogInterval: "30s",
 			MaxTranscriptBytes:      200000,
+			MaxCommandBytes:         65536,
+			MaxRawLogBytes:          64 << 20,
+			MaxCommands:             10000,
 			Redact:                  true,
 			Screener: AnalysisModelConfig{
 				Model:           "qwen/qwen3.6-flash",
@@ -270,6 +283,15 @@ func (c Config) validateShared() []error {
 	if c.Analysis.MaxTranscriptBytes < 1 {
 		errs = append(errs, errors.New("analysis.max_transcript_bytes must be at least 1"))
 	}
+	if c.Analysis.MaxCommandBytes < 1 {
+		errs = append(errs, errors.New("analysis.max_command_bytes must be at least 1"))
+	}
+	if c.Analysis.MaxRawLogBytes < 1 {
+		errs = append(errs, errors.New("analysis.max_raw_log_bytes must be at least 1"))
+	}
+	if c.Analysis.MaxCommands < 1 {
+		errs = append(errs, errors.New("analysis.max_commands must be at least 1"))
+	}
 	if c.Correlation.MaxSessionsPerRequester < 1 {
 		errs = append(errs, errors.New("correlation.max_sessions_per_requester must be at least 1"))
 	}
@@ -286,8 +308,20 @@ func (c Config) validateShared() []error {
 			errs = append(errs, fmt.Errorf("analysis.static_rules[%d].risk_level %q is invalid", i, rule.RiskLevel))
 		}
 	}
+	for i, rule := range c.Analysis.RedactionRules {
+		if rule.Name == "" {
+			errs = append(errs, fmt.Errorf("analysis.redaction_rules[%d].name is required", i))
+		} else if !validRedactionRuleName.MatchString(rule.Name) {
+			errs = append(errs, fmt.Errorf("analysis.redaction_rules[%d].name %q must match ^[a-z0-9_]+$", i, rule.Name))
+		}
+		if _, err := regexp.Compile(rule.Pattern); err != nil {
+			errs = append(errs, fmt.Errorf("analysis.redaction_rules[%d].pattern: %w", i, err))
+		}
+	}
 	return errs
 }
+
+var validRedactionRuleName = regexp.MustCompile(`^[a-z0-9_]+$`)
 
 func validRiskLevel(level string) bool {
 	switch level {
