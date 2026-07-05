@@ -42,7 +42,7 @@ Mounts:
 
 The Compose lab generates throwaway host keys inside Docker volumes. Real deployments should mount their own proxy host key and upstream `known_hosts` file.
 
-Use [examples/charon.toml](/Users/json/Projects/personal/Charon/examples/charon.toml) as the canonical config. To run analyzer workers, set:
+Use [examples/charon.toml](examples/charon.toml) as the canonical config. To run analyzer workers, set:
 
 ```toml
 [analysis]
@@ -115,7 +115,14 @@ The session index is SQLite with sqlc-generated query code. Cross-session correl
 
 The proxy process does not call LLM providers. Static rules run when a session ends, then the proxy inserts durable jobs into SQLite when LLM analysis is active. Separate `charon-analyzer` processes claim those jobs, send redacted summaries to the configured OpenAI-compatible endpoint, write `.llm.summary.json` sidecars, and persist results back into SQLite.
 
-See [docs/operations.md](/Users/json/Projects/personal/Charon/docs/operations.md) for analyzer worker tuning, backlog events, and requester-correlation behavior.
+The analyzer is a separate binary on purpose:
+
+- It keeps the proxy lean. The SSH data path never waits on an LLM call, so a slow or failing provider cannot stall live sessions.
+- It isolates failures. An analyzer crash or restart drops no connections, and because jobs are durable in SQLite, a restarted worker resumes where the last one stopped.
+- It scales independently. Workers are stateless queue consumers, so a growing backlog is answered by adding analyzer containers, not by resizing the proxy.
+- It narrows secret exposure. With the environment-variable setup, the LLM API key is injected into the analyzer container only; the proxy never holds it.
+
+See [docs/operations.md](docs/operations.md) for analyzer worker tuning, backlog events, and requester-correlation behavior.
 
 ## Tests
 
