@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,6 +17,7 @@ type SessionLog struct {
 	ID        string
 	Username  string
 	Path      string
+	mu        sync.Mutex
 }
 
 func Open(directory string, username string, now time.Time) (*SessionLog, error) {
@@ -46,11 +48,19 @@ func Open(directory string, username string, now time.Time) (*SessionLog, error)
 	}, nil
 }
 
+// Write serializes concurrent writers. A single client connection can open
+// several session channels, each teeing stdin here, and exec-request logging
+// runs on a separate goroutine from the stdin copy; without this lock their
+// byte streams would interleave and corrupt command extraction.
 func (l *SessionLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	return l.file.Write(p)
 }
 
 func (l *SessionLog) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	return l.file.Close()
 }
 
