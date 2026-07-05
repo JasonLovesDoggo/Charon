@@ -24,11 +24,10 @@ agent = false
 x11 = false
 
 [analysis]
-enabled = false
+enabled = true
 provider = "openai_compatible"
 base_url = "https://openrouter.ai/api/v1"
-api_key = "" # Prefer api_key_env for Docker-mounted configs.
-api_key_env = "CHARON_ANALYZER_API_KEY"
+api_key = "" # leave empty to read the CHARON_ANALYZER_API_KEY environment variable instead
 timeout = "30s"
 workers = 1
 backpressure_log_interval = "30s"

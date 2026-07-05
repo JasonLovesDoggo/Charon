@@ -68,7 +68,8 @@ services:
     depends_on:
       - proxy
     environment:
-      CHARON_ANALYZER_API_KEY: ${CHARON_ANALYZER_API_KEY:-}
+      # Source the key from .env; Charon reads it via analysis.api_key_env.
+      CHARON_ANALYZER_API_KEY: ${CHARON_ANALYZER_API_KEY:-${OPENROUTER_API_KEY:-}}
       GOMEMLIMIT: 768MiB
     volumes:
       - ${CHARON_CONFIG:-./examples/charon.toml}:/etc/charon/charon.toml:ro
