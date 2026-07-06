@@ -3,16 +3,21 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"charon/internal/config"
 	"charon/internal/proxy"
 	"charon/internal/store"
 )
+
+const listenerFDEnv = "CHARON_LISTENER_FD"
 
 func main() {
 	configPath := flag.String("config", "", "path to TOML config file")
@@ -43,11 +48,43 @@ func main() {
 		logger.Error("create proxy failed", "err", err)
 		os.Exit(1)
 	}
-	logger.Info("starting proxy", "address", cfg.Listen.Address, "upstream", cfg.Upstream.Address(), "analysis_enqueue", cfg.Analysis.Enabled)
-	if err := server.ListenAndServe(ctx); err != nil {
+	listener, inherited, err := openListener(ctx, cfg)
+	if err != nil {
+		logger.Error("open listener failed", "err", err)
+		os.Exit(1)
+	}
+	if inherited {
+		logger.Info("starting proxy", "listener_fd", os.Getenv(listenerFDEnv), "upstream", cfg.Upstream.Address(), "analysis_enqueue", cfg.Analysis.Enabled)
+	} else {
+		logger.Info("starting proxy", "address", cfg.Listen.Address, "upstream", cfg.Upstream.Address(), "analysis_enqueue", cfg.Analysis.Enabled)
+	}
+	if err := server.Serve(ctx, listener); err != nil {
 		logger.Error("proxy failed", "err", err)
 		os.Exit(1)
 	}
+}
+
+func openListener(ctx context.Context, cfg config.Config) (net.Listener, bool, error) {
+	fdText := os.Getenv(listenerFDEnv)
+	if fdText == "" {
+		var lc net.ListenConfig
+		listener, err := lc.Listen(ctx, "tcp", cfg.Listen.Address)
+		return listener, false, err
+	}
+	fd, err := strconv.ParseUint(fdText, 10, strconv.IntSize)
+	if err != nil {
+		return nil, true, fmt.Errorf("%s must be a numeric file descriptor: %w", listenerFDEnv, err)
+	}
+	file := os.NewFile(uintptr(fd), listenerFDEnv)
+	if file == nil {
+		return nil, true, fmt.Errorf("%s=%d is not a valid file descriptor", listenerFDEnv, fd)
+	}
+	defer file.Close()
+	listener, err := net.FileListener(file)
+	if err != nil {
+		return nil, true, fmt.Errorf("open listener from %s=%d: %w", listenerFDEnv, fd, err)
+	}
+	return listener, true, nil
 }
 
 func newLogger(style string, w io.Writer) *slog.Logger {
