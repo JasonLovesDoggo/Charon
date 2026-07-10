@@ -42,7 +42,7 @@ func TestServerProxiesExecAndLogsCommand(t *testing.T) {
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
-	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+	cfg.Users = []config.UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "alice")}}
 
 	server, err := NewServer(cfg, st, nil)
 	if err != nil {
@@ -129,7 +129,7 @@ func TestServerForwardsPTYAndWindowChange(t *testing.T) {
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
-	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+	cfg.Users = []config.UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "alice")}}
 
 	server, err := NewServer(cfg, st, nil)
 	if err != nil {
@@ -213,7 +213,7 @@ func TestServerClosesClientWhenUpstreamDies(t *testing.T) {
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
-	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+	cfg.Users = []config.UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "alice")}}
 
 	server, err := NewServer(cfg, st, nil)
 	if err != nil {
@@ -291,7 +291,7 @@ func TestServerFinalizesSessionWhenUpstreamUnreachable(t *testing.T) {
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = "SHA256:unused"
 	cfg.Upstream.Timeout = "2s"
-	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+	cfg.Users = []config.UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "alice")}}
 
 	server, err := NewServer(cfg, st, nil)
 	if err != nil {

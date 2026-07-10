@@ -143,7 +143,7 @@ func pipelineConfig(t testing.TB, dir string, hostKeyPath string, upstream execU
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
-	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+	cfg.Users = []config.UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "alice")}}
 	cfg.Analysis.Enabled = true
 	cfg.Analysis.APIKey = "test-key"
 	cfg.Analysis.BaseURL = baseURL

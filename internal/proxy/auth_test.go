@@ -22,23 +22,10 @@ func TestAuthenticatorAcceptsPublicKey(t *testing.T) {
 	runAuthClient(t, auth, "alice", ssh.PublicKeys(signer))
 }
 
-func TestAuthenticatorAcceptsPassword(t *testing.T) {
-	auth := newTestAuthenticator(t, []config.UserConfig{{
-		Username: "alice",
-		Password: "secret",
-	}})
-
-	runAuthClient(t, auth, "alice", ssh.Password("secret"))
-}
-
-func TestAuthenticatorAcceptsBcryptPassword(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatalf("GenerateFromPassword() error = %v", err)
-	}
+func TestAuthenticatorAcceptsPasswordHash(t *testing.T) {
 	auth := newTestAuthenticator(t, []config.UserConfig{{
 		Username:     "alice",
-		PasswordHash: string(hash),
+		PasswordHash: testutil.PasswordHash(t, "secret"),
 	}})
 
 	runAuthClient(t, auth, "alice", ssh.Password("secret"))
@@ -54,7 +41,7 @@ func TestAuthenticatorPasswordFallbackAfterRejectedPublicKey(t *testing.T) {
 	wrongSigner := testutil.NewSigner(t)
 	auth := newTestAuthenticator(t, []config.UserConfig{{
 		Username:       "alice",
-		Password:       "secret",
+		PasswordHash:   testutil.PasswordHash(t, "secret"),
 		AuthorizedKeys: []string{string(ssh.MarshalAuthorizedKey(rightSigner.PublicKey()))},
 	}})
 
@@ -63,11 +50,24 @@ func TestAuthenticatorPasswordFallbackAfterRejectedPublicKey(t *testing.T) {
 
 func TestAuthenticatorDeniesWrongPassword(t *testing.T) {
 	auth := newTestAuthenticator(t, []config.UserConfig{{
-		Username: "alice",
-		Password: "secret",
+		Username:     "alice",
+		PasswordHash: testutil.PasswordHash(t, "secret"),
 	}})
 
 	err := runAuthClientErr(t, auth, "alice", ssh.Password("wrong"))
+	if err == nil {
+		t.Fatal("runAuthClientErr() error = nil, want auth failure")
+	}
+}
+
+func TestAuthenticatorDeniesPasswordForKeyOnlyUser(t *testing.T) {
+	signer := testutil.NewSigner(t)
+	auth := newTestAuthenticator(t, []config.UserConfig{{
+		Username:       "alice",
+		AuthorizedKeys: []string{string(ssh.MarshalAuthorizedKey(signer.PublicKey()))},
+	}})
+
+	err := runAuthClientErr(t, auth, "alice", ssh.Password("charon-nonexistent-user-timing-guard"))
 	if err == nil {
 		t.Fatal("runAuthClientErr() error = nil, want auth failure")
 	}

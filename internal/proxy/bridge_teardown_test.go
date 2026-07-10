@@ -403,7 +403,7 @@ func startTeardownProxy(t *testing.T, upstream scriptedUpstream) (string, ssh.Pu
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
-	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+	cfg.Users = []config.UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "alice")}}
 
 	server, err := NewServer(cfg, nil, nil)
 	if err != nil {

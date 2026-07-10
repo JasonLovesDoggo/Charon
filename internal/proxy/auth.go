@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"os"
@@ -21,7 +20,6 @@ type Authenticator struct {
 type proxyUser struct {
 	keys     map[string]ssh.PublicKey
 	username string
-	password string
 	hash     []byte
 }
 
@@ -45,7 +43,6 @@ func NewAuthenticator(users []config.UserConfig) (*Authenticator, error) {
 		}
 		user := proxyUser{
 			username: cfg.Username,
-			password: cfg.Password,
 			hash:     []byte(cfg.PasswordHash),
 			keys:     map[string]ssh.PublicKey{},
 		}
@@ -103,12 +100,10 @@ func (a *Authenticator) PasswordCallback(meta ssh.ConnMetadata, pass []byte) (*s
 		refHash = user.hash
 	}
 	bcryptOK := bcrypt.CompareHashAndPassword(refHash, pass) == nil
-
 	if !ok {
 		return nil, errors.New("unknown user")
 	}
-	plaintextOK := user.password != "" && subtle.ConstantTimeCompare([]byte(user.password), pass) == 1
-	if !plaintextOK && !(len(user.hash) > 0 && bcryptOK) {
+	if len(user.hash) == 0 || !bcryptOK {
 		return nil, errors.New("password rejected")
 	}
 	return &ssh.Permissions{Extensions: map[string]string{

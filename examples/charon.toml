@@ -50,4 +50,4 @@ min_risk_for_investigation = "medium"
 
 [[users]]
 username = "alice"
-password = "alice"
+password_hash = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy" # alice

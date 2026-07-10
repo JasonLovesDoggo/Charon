@@ -250,7 +250,7 @@ func newFinalizeTestServer(t *testing.T, ctx context.Context, configure func(*co
 	cfg.Listen.HostKeyPath = hostKeyPath
 	cfg.Logs.Directory = dir
 	cfg.Database.Path = ":memory:"
-	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+	cfg.Users = []config.UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "alice")}}
 	cfg.Analysis.Enabled = true
 	cfg.Analysis.APIKey = "test-key"
 	if configure != nil {
