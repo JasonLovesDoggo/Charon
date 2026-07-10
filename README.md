@@ -84,12 +84,18 @@ Main sections:
 - `[logs]`: raw stdin session log directory.
 - `[database]`: SQLite path.
 - `[upstream]`: upstream host, port, username, auth, host-key verification, and `timeout` (default `"30s"`).
-- `[[users]]`: proxy users with password, bcrypt password hash, inline public keys, or authorized key files.
+- `[[users]]`: proxy users with bcrypt password hash, inline public keys, or authorized key files.
 - `[forwarding]`: TCP, agent, and X11 forwarding toggles.
 - `[analysis]`: optional OpenAI-compatible analyzer sidecar, `api_key` with `CHARON_ANALYZER_API_KEY` environment-variable fallback, worker count, backlog logging, and models.
 - `[correlation]`: cross-session lookback settings.
 
 Public-key authentication is preferred, with password as a fallback. A rejected or unoffered public key does not block a valid password: SSH clients probe every agent key before trying a password, so gating on those probe failures would lock out legitimate users without stopping an attacker (who would simply skip the key step). Password checks always run one bcrypt comparison, against a dummy hash for unknown users, so response time does not reveal whether a username exists.
+
+Proxy user `password_hash` values are bcrypt hashes. Generate one with:
+
+```bash
+htpasswd -bnBC 10 '' 'example pw here' | cut -d: -f2
+```
 
 ## Design
 

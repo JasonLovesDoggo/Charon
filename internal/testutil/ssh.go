@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -43,4 +44,13 @@ func WritePrivateKey(t testing.TB, dir string, name string) (ssh.Signer, string)
 		t.Fatalf("NewSignerFromKey() error = %v", err)
 	}
 	return signer, path
+}
+
+func PasswordHash(t testing.TB, password string) string {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("GenerateFromPassword() error = %v", err)
+	}
+	return string(hash)
 }

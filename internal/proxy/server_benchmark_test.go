@@ -196,7 +196,7 @@ func startProxyBenchmark(tb testing.TB, upstream execUpstream) proxyBenchmark {
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = ssh.FingerprintSHA256(upstream.hostKey.PublicKey())
-	cfg.Users = []config.UserConfig{{Username: "alice", Password: "alice"}}
+	cfg.Users = []config.UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(tb, "alice")}}
 	cfg.Analysis.Enabled = false
 	cfg.Correlation.Enabled = false
 

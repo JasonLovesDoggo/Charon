@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"charon/internal/testutil"
 )
 
 func TestLoadValidConfig(t *testing.T) {
@@ -31,7 +33,7 @@ host_key_fingerprint = "SHA256:abc"
 
 [[users]]
 username = "alice"
-password = "secret"
+password_hash = "`+testutil.PasswordHash(t, "secret")+`"
 `)
 
 	cfg, err := Load(path)
@@ -202,7 +204,7 @@ host_key_fingerprint = "SHA256:abc"
 
 [[users]]
 username = "alice"
-password = "secret"
+password_hash = "`+testutil.PasswordHash(t, "secret")+`"
 `)
 
 	_, err := Load(path)
@@ -243,7 +245,7 @@ run_on = "every_session"
 
 [[users]]
 username = "alice"
-password = "secret"
+password_hash = "`+testutil.PasswordHash(t, "secret")+`"
 `)
 
 	_, err := Load(path)
@@ -261,6 +263,46 @@ password = "secret"
 	}
 }
 
+func TestLoadRejectsUserPlaintextPassword(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "charon.toml")
+	writeConfig(t, path, `
+[listen]
+address = "127.0.0.1:2022"
+host_key_path = "/keys/proxy"
+
+[logs]
+directory = "/logs"
+
+[database]
+path = "/data/charon.db"
+
+[upstream]
+host = "upstream"
+port = 2222
+username = "demo"
+password = "demo"
+host_key_fingerprint = "SHA256:abc"
+
+[[users]]
+username = "alice"
+password = "secret"
+`)
+
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("Load() error = nil")
+	}
+	for _, want := range []string{
+		"unknown config keys",
+		"users.password",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Load() error = %v, missing %q", err, want)
+		}
+	}
+}
+
 func TestValidateRejectsBrokenDurations(t *testing.T) {
 	cfg := Defaults()
 	cfg.Listen.HostKeyPath = "/keys/proxy"
@@ -268,7 +310,7 @@ func TestValidateRejectsBrokenDurations(t *testing.T) {
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
-	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	cfg.Users = []UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "secret")}}
 	cfg.Upstream.Timeout = "eventually"
 	cfg.Analysis.Timeout = "eventually"
 
@@ -293,7 +335,7 @@ func TestValidateRejectsBrokenCorrelationLookback(t *testing.T) {
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
-	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	cfg.Users = []UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "secret")}}
 	cfg.Correlation.Lookback = "last week"
 
 	err := cfg.Validate()
@@ -312,7 +354,7 @@ func TestValidateRejectsNonPositiveDurations(t *testing.T) {
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
-	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	cfg.Users = []UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "secret")}}
 	cfg.Upstream.Timeout = "0s"
 	cfg.Analysis.Timeout = "0s"
 	cfg.Analysis.BackpressureLogInterval = "-1s"
@@ -335,7 +377,7 @@ func TestValidateRejectsNonPositiveDurations(t *testing.T) {
 }
 
 func TestValidateRejectsUnknownRiskLevels(t *testing.T) {
-	cfg := validTestConfig()
+	cfg := validTestConfig(t)
 	cfg.Correlation.MinRiskForInvestigation = "spicy"
 	cfg.Analysis.StaticRules = []StaticRuleConfig{
 		{Name: "bad", Pattern: ".*", RiskLevel: "yikes"},
@@ -356,7 +398,7 @@ func TestValidateRejectsUnknownRiskLevels(t *testing.T) {
 }
 
 func TestValidateRejectsBrokenAnalysisLimits(t *testing.T) {
-	cfg := validTestConfig()
+	cfg := validTestConfig(t)
 	cfg.Analysis.MaxTranscriptBytes = 0
 	cfg.Analysis.MaxCommandBytes = 0
 	cfg.Analysis.MaxRawLogBytes = 0
@@ -383,7 +425,7 @@ func TestValidateRejectsBrokenAnalysisLimits(t *testing.T) {
 }
 
 func TestValidateRejectsBrokenRedactionRules(t *testing.T) {
-	cfg := validTestConfig()
+	cfg := validTestConfig(t)
 	cfg.Analysis.RedactionRules = []RedactionRuleConfig{
 		{Name: "", Pattern: "[a-z]+"},
 		{Name: "Bad-Name", Pattern: "("},
@@ -405,7 +447,7 @@ func TestValidateRejectsBrokenRedactionRules(t *testing.T) {
 }
 
 func TestValidateRejectsUnknownLogStyle(t *testing.T) {
-	cfg := validTestConfig()
+	cfg := validTestConfig(t)
 	cfg.LogStyle = "xml"
 
 	err := cfg.Validate()
@@ -424,13 +466,14 @@ func writeConfig(t *testing.T, path string, body string) {
 	}
 }
 
-func validTestConfig() Config {
+func validTestConfig(t testing.TB) Config {
+	t.Helper()
 	cfg := Defaults()
 	cfg.Listen.HostKeyPath = "/keys/proxy"
 	cfg.Upstream.Host = "upstream"
 	cfg.Upstream.Username = "demo"
 	cfg.Upstream.Password = "demo"
 	cfg.Upstream.HostKeyFingerprint = "SHA256:abc"
-	cfg.Users = []UserConfig{{Username: "alice", Password: "secret"}}
+	cfg.Users = []UserConfig{{Username: "alice", PasswordHash: testutil.PasswordHash(t, "secret")}}
 	return cfg
 }

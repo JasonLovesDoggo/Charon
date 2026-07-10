@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type Config struct {
@@ -103,7 +104,6 @@ type CorrelationConfig struct {
 
 type UserConfig struct {
 	Username           string   `toml:"username"`
-	Password           string   `toml:"password"`
 	PasswordHash       string   `toml:"password_hash"`
 	AuthorizedKeys     []string `toml:"authorized_keys"`
 	AuthorizedKeyFiles []string `toml:"authorized_key_files"`
@@ -240,8 +240,13 @@ func (c Config) ValidateProxy() error {
 		if user.Username == "" {
 			errs = append(errs, fmt.Errorf("users[%d].username is required", i))
 		}
-		if user.Password == "" && user.PasswordHash == "" && len(user.AuthorizedKeys) == 0 && len(user.AuthorizedKeyFiles) == 0 {
-			errs = append(errs, fmt.Errorf("users[%d] needs password, password_hash, authorized_keys, or authorized_key_files", i))
+		if user.PasswordHash == "" && len(user.AuthorizedKeys) == 0 && len(user.AuthorizedKeyFiles) == 0 {
+			errs = append(errs, fmt.Errorf("users[%d] needs password_hash, authorized_keys, or authorized_key_files", i))
+		}
+		if user.PasswordHash != "" {
+			if _, err := bcrypt.Cost([]byte(user.PasswordHash)); err != nil {
+				errs = append(errs, fmt.Errorf("users[%d].password_hash must be a bcrypt hash: %w", i, err))
+			}
 		}
 	}
 	return errors.Join(errs...)
